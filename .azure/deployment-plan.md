@@ -330,6 +330,24 @@ after deployment. A successful preview is not a deployment or recognition-qualit
 - 2026-12-09: each AI account has the template's `metrics` setting (`AllMetrics` to this
   environment's workspace, no logs) and the governance policy's `allLogs` setting noted
   above. Monitoring resources keep public ingestion and query, Entra-authenticated.
-- 2026-12-09: the local `.azure/handwriting-poc` azd environment folder is no longer on the
-  workstation. Before any further `azd provision`, rebuild it from the live resources and
-  confirm `azd provision --preview` shows no changes.
+- 2026-12-09: the local `.azure/handwriting-poc` azd environment folder was no longer on the
+  workstation. It was rebuilt from the live resources (read-only reads, values kept in
+  ignored azd state): target, region, `core` profile, both AI opt-ins, public access, the
+  one allowed IPv4 read from the live rule, the one operator holding the data roles,
+  the deployment name/model/version/capacity, and the resource group's `created-on` and
+  `repository` tags. The tenant was added to the ignored local tenant catalog after a
+  backup; existing entries were kept. `set-deployment-tags.ps1` then derived the
+  subscription code, which matches the existing resource names.
+- 2026-12-09: with the Azure CLI on the target subscription for the run only (restored
+  after), `preflight.ps1` passed and `azd provision --preview -e handwriting-poc` succeeded:
+  no creates or deletes. An ARM what-if with the same values shows only the
+  `last-updated-on` tag, read-only server properties (project endpoints, current capacity,
+  default content-filter policy, empty diagnostic log/retention defaults) and two known
+  Application Insights what-if fields; the three role assignments are unchanged and the
+  App Insights smart-detector rule is ignored. Nothing was provisioned.
+- 2026-12-09: the first rebuild attempt stored a malformed allowed IPv4 (a script took one
+  character of the address). The preview still succeeded and its what-if would have
+  replaced the live rule; the ARM what-if `ipRules` delta caught it before any provision.
+  On azd 1.40.1, `azd provision --preview` does not run the `preprovision` hook, so
+  preflight's IPv4 check never ran. Always run `set-deployment-tags.ps1` and
+  `preflight.ps1` explicitly before a preview, and inspect the `networkAcls` delta.
