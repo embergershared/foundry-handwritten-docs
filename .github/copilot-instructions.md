@@ -217,6 +217,12 @@ never document/prompt/response logs. Provisioning does not authorize document up
 The local Python handwriting PoC is under `src/handwritten_docs/`, documented in
 `docs/handwriting-poc.md`. Its CLI is intentionally offline-only: `analyze` consumes
 source-hash-bound local DI/vision evidence; it never creates network clients.
+Live calls happen only in the separate, opt-in `handwritten_docs.recognize` stage. It needs
+an approval file with one exact grant per service, reads its targets from environment
+variables in `config.py`, never resends an ambiguous paid request, and writes every page's
+`local_review` unattested. Keep `cli.py` free of any import of `services`, `recognize`,
+`openai` or `azure.identity` (a test checks it). The vision response model must stay
+valid for strict structured outputs (no free-form dicts, length limits or defaults).
 Keep real PDFs, crops, review JSON and outputs in ignored `local-data/` or `artifacts/`.
 Only synthetic fixtures may enter git or public CI artifacts. Automatic eligibility is
 disabled until a locally supplied calibration reference exists, and still requires local

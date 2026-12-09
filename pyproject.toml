@@ -11,6 +11,7 @@ dynamic = ["dependencies"]
 
 [project.scripts]
 handwritten-docs = "handwritten_docs.cli:main"
+handwritten-docs-recognize = "handwritten_docs.recognize:main"
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.in"]}

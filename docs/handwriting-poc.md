@@ -6,8 +6,9 @@ report, and exports a separate derived PDF. It does not interpret engineering co
 repair arithmetic, execute document instructions, or authenticate the result.
 
 **Current status:** the complete local/offline path is implemented and tested with
-synthetic PDFs. The DI and Foundry adapters have network-free contract tests, not live
-service validation. No real handwriting accuracy, protected-content detection accuracy,
+synthetic PDFs. The opt-in [live recognition stage](#live-recognition-opt-in) and the DI and
+Foundry adapters have network-free contract tests with fake clients; no live service call
+has been made yet. No real handwriting accuracy, protected-content detection accuracy,
 model selection, or automatic threshold calibration has been established.
 
 ## Install and run offline
@@ -162,14 +163,76 @@ vision overview plus contextual high-detail crops. DI requests use code-point of
 and optionally `formulas`/`ocrHighResolution`. Vision uses strict structured output,
 literal-only prompts and explicit refusal/truncation rejection.
 
-There is deliberately no `--live` switch. Before integrating these adapters into a
-real authorized run, record the exact target, selected source hash/pages, data permission,
-region/residency/retention, pinned compatible vision model version, networking and cost
-approval. `Authorization` binds a caller to the exact endpoint, source and pages; merely
-having a sample is not consent. Configure the DI SDK for API `2024-11-30`, Entra credentials,
-and no automatic POST retries (`retry_total=0`); configure OpenAI SDK retries explicitly
-(`max_retries=0`) and the target's pinned API version. Clients remain caller-owned and
-must be closed by the caller. The offline CLI never constructs these clients or credentials.
+There is deliberately no `--live` switch on the offline stages: they never construct these
+clients or credentials, and a test checks they do not even import them. Live calls go
+through the separate stage below.
+
+### Live recognition (opt-in)
+
+`handwritten_docs.recognize` renders each selected page, runs DI `prebuilt-layout` on it,
+then sends the page overview and context crops around DI's handwritten words to the
+vision deployment. It writes `evidence.json` for `analyze`. Each page's `local_review` is
+written **unattested** (no reviewer, both flags `false`, no protected boxes): only a person
+who inspected the page may attest it, by editing that block before `analyze`.
+
+Before a run, record the exact target, source hash and pages, data permission,
+region/residency/retention, the pinned vision model version, networking and cost approval.
+Then write an approval file. It holds one grant per service, because DI and the vision
+model have different endpoints; each grant must match the configured endpoint exactly:
+
+```json
+{
+  "document_intelligence": {
+    "source_sha256": "<sha256 of the PDF>",
+    "endpoint": "<AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT>",
+    "approved_pages": [1],
+    "target_reference": "<where the approval is recorded>",
+    "data_permission_reference": "<who allowed this data to be sent>"
+  },
+  "vision": { "...": "same fields, with endpoint = <AZURE_OPENAI_ENDPOINT>" }
+}
+```
+
+Keep the approval file, the PDF and the output in ignored `local-data/` or `artifacts/`.
+Every grant is checked for every page before any client exists, so a wrong endpoint,
+source or page fails before anything is billed. Having a sample is not consent.
+
+Settings come only from the environment, read once in `config.py`: `AZURE_TENANT_ID`,
+`AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
+`AZURE_VISION_DEPLOYMENT`, which are the azd environment's provisioning outputs. Sign-in is
+the Azure CLI's, pinned to that tenant; keys are never used. Before each run, turn the
+corporate VPN off, confirm the egress IPv4 still matches the allowlist and make a read-only
+model listing call (see [handwriting-azure.md](handwriting-azure.md)).
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+az login --tenant <tenant-id>
+azd env refresh -e <environment>          # pulls the provisioning outputs; changes nothing in Azure
+foreach ($name in 'AZURE_TENANT_ID', 'AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT', 'AZURE_OPENAI_ENDPOINT', 'AZURE_VISION_DEPLOYMENT') {
+    Set-Item "env:$name" (azd env get-value $name -e <environment>)
+}
+(Get-FileHash local-data\<file>.pdf -Algorithm SHA256).Hash.ToLowerInvariant()
+.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>
+.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>\evidence.json --output artifacts\<run>
+```
+
+Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and OpenAI API
+`2024-10-21` with `max_retries=0`. The stage opens and closes them itself. The vision model
+answers in a strict structured-output schema that holds only what it can know; the model
+name, token usage and prompt version are added in code. `max_crops_per_page` (default 40)
+and `crop_margin_points` (default 12) bound the crops; more handwriting regions than the
+limit stop the page before the paid vision call. DI's text is not sent to the model, so
+the two transcriptions stay independent.
+
+Each completed page is saved under `<output>\recognition\` and reused on a rerun without
+any service call; a different page image, prompt, deployment or API version needs a new
+output directory. A vision request whose outcome is unknown (connection lost, timeout,
+cancellation) leaves a submission marker: the next run stops instead of sending the page
+again. Check the service usage first, then delete the marker deliberately. `evidence.json`
+records page counts, token totals and seconds per page, but no endpoint or tenant ID.
+Logs never contain endpoints, tenant IDs, file names or document text.
 
 Use existing authorized resources first and least-privilege DI/OpenAI data-plane roles.
 The opt-in azd composition in [handwriting-azure.md](handwriting-azure.md) prepares
@@ -186,7 +249,8 @@ DI stores private operation continuation checkpoints. A lost submission response
 marked ambiguous and is **not** silently submitted/billed twice. Reconcile such an
 operation manually before retrying. Polling retries are bounded and logged without
 document content. Successful local analysis is reused without paid calls.
-Live endpoint compatibility, actual service usage/latency and retention remain unverified.
+Live endpoint compatibility, actual service usage/latency and retention remain unverified
+until a separately approved smoke test on a synthetic page.
 
 ## Validation and empirical limitations
 

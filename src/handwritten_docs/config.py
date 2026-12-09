@@ -1,4 +1,4 @@
-"""One configuration boundary; cloud execution is deliberately not exposed by the CLI."""
+"""One configuration boundary; only the separate recognize stage reads live targets."""
 
 import os
 from pathlib import Path
@@ -37,3 +37,37 @@ def load_settings(path: Path | None = None) -> Settings:
     settings = Settings.model_validate_json(path.read_bytes()) if path else Settings()
     font = os.environ.get("HANDWRITTEN_DOCS_FONT")
     return settings.model_copy(update={"font_path": Path(font)}) if font else settings
+
+
+class ServiceSettings(BaseModel):
+    """Live recognition targets. Kept out of Settings so analysis digests do not change."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    tenant_id: str = Field(min_length=1)
+    di_endpoint: str = Field(min_length=1)
+    openai_endpoint: str = Field(min_length=1)
+    vision_deployment: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+    openai_api_version: str = "2024-10-21"
+    max_crops_per_page: int = Field(default=40, ge=0, le=200)
+    crop_margin_points: float = Field(default=12, ge=0, le=72)
+
+
+# The azd environment exposes these names as provisioning outputs.
+SERVICE_ENVIRONMENT = {
+    "tenant_id": "AZURE_TENANT_ID",
+    "di_endpoint": "AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT",
+    "openai_endpoint": "AZURE_OPENAI_ENDPOINT",
+    "vision_deployment": "AZURE_VISION_DEPLOYMENT",
+}
+
+
+def load_service_settings() -> ServiceSettings:
+    """Read live targets from the environment only; never from files or the command line."""
+    missing = [
+        name for name in SERVICE_ENVIRONMENT.values() if not os.environ.get(name, "").strip()
+    ]
+    if missing:
+        raise ValueError("missing live recognition settings: " + ", ".join(missing))
+    return ServiceSettings(
+        **{key: os.environ[name].strip() for key, name in SERVICE_ENVIRONMENT.items()}
+    )
