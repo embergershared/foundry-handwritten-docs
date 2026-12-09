@@ -26,19 +26,24 @@ Each deployment runs these steps in a throwaway azd environment named
 2. **Create the environment.** It runs `azd env new` and the usual bootstrap.
    It sets `AZURE_KEY_VAULT_PURGE_PROTECTION=false` so the vault can be purged
    on teardown.
-3. **What-if.** It runs `azd provision --preview`, which also runs preflight.
-   The counts, such as `Resources: 12 to create, 0 to modify, 0 to delete, 1
-   unchanged.`, are posted on the pull request as one comment per profile,
-   which later runs update in place, and in the run summary. The resources and
-   their changes are only in the run log; see [Public logs](#public-logs).
-4. **Provision.** It runs `azd provision`.
-5. **Check.** `scripts/test-deployment.ps1` confirms that the resource group
+3. **Preflight.** It runs `scripts/preflight.ps1`, without
+   `-RegisterProviders`. `azd provision --preview` runs no hooks, so this
+   step, not the `preprovision` hook, is what stops a configuration that
+   preflight rejects before the what-if. The hook runs preflight again at
+   Provision.
+4. **What-if.** It runs `azd provision --preview`. The counts, such as
+   `Resources: 12 to create, 0 to modify, 0 to delete, 1 unchanged.`, are
+   posted on the pull request as one comment per profile, which later runs
+   update in place, and in the run summary. The resources and their changes
+   are only in the run log; see [Public logs](#public-logs).
+5. **Provision.** It runs `azd provision`.
+6. **Check.** `scripts/test-deployment.ps1` confirms that the resource group
    carries the environment's tags, that every resource finished provisioning,
    that every resource the outputs name exists with the expected type, and
    that each jumpbox is running. A `core` deployment must hold no network or
    compute resource. It does not check settings that tenant policy may rewrite,
    such as public network access.
-6. **Tear down.** `scripts/remove-ci-environments.ps1` deletes the resource
+7. **Tear down.** `scripts/remove-ci-environments.ps1` deletes the resource
    group and purges its Key Vault. This step runs even when an earlier step
    failed or the run was cancelled.
 

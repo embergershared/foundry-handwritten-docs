@@ -93,15 +93,21 @@ first-use values once:
 .\scripts\set-deployment-tags.ps1
 ```
 
-AZD resolves required Bicep inputs before it invokes `preprovision`, so the
-first preview cannot rely on the hook to create them. Later provisions invoke
-the same script automatically and preserve `AZURE_CREATED_ON`.
+`azd provision --preview` runs no hooks, and `azd provision` resolves required
+Bicep inputs before it invokes `preprovision`, so neither can rely on the hook
+to create them. Later provisions invoke the same script automatically and
+preserve `AZURE_CREATED_ON`.
 
 ## Preflight validation
 
-`scripts/preflight.ps1` runs automatically as the `preprovision` hook and fails
-closed. It is tiered so a `core` deployment is not blocked by checks that do not
-apply to it.
+`scripts/preflight.ps1` runs automatically as the `preprovision` hook of
+`azd provision` and `azd up`, and fails closed. `azd provision --preview` runs
+no hooks, so run `./scripts/preflight.ps1` yourself before a preview. It checks
+the default azd environment, the one `azd env new` or `azd env select` chose
+last, not the one a later `-e` names. The
+[pull request deployments](ci-deployment.md) run it as their own step before
+the what-if. It is tiered so a `core` deployment is not blocked by checks that
+do not apply to it.
 
 Core checks always run:
 
