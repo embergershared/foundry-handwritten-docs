@@ -359,3 +359,24 @@ after deployment. A successful preview is not a deployment or recognition-qualit
   limit, which strict structured outputs reject; the stage now uses a strict wire schema.
   No live recognition call has been made. The first one is a synthetic-page smoke test,
   which needs its own approval.
+- 2026-12-09: synthetic-page smoke test, approved by the owner, page 1 of the
+  `handwritten_docs.demo` PDF only (no customer data; PDF, approval and outputs in ignored
+  local folders). VPN off, egress IPv4 matched the single rule on both accounts, read-only
+  model listings answered on both endpoints before any paid call.
+  - Run 1 (prompt `literal-v1`): DI `prebuilt-layout` and the vision deployment
+    (`gpt-4.1-2025-04-14`) both answered; 13.5 s for the page, 1,283 prompt and 277
+    completion tokens. `analyze` rejected the evidence: the model gave boxes in pixels of
+    the 144 dpi overview image (twice the display points) although the prompt asked for
+    points. A rerun reused the saved page with no service call.
+  - Fix (#21): the model is asked for overview-image pixels and the stage converts them to
+    display points (prompt `literal-v2`).
+  - Run 2 (prompt `literal-v2`): 11.8 s for the page, 1,294 prompt and 237 completion
+    tokens. `analyze` and `review-report` completed: the five proposals (four text lines and
+    a drawing) were matched to the right DI words and all left pending, review-only, because
+    DI found no handwriting on this page.
+  - Each run was one DI page and one vision call, about 1.5 US cents at list prices (not
+    checked against billing). No output file holds an endpoint, tenant, subscription,
+    resource group or IP.
+  - Not covered: the synthetic "handwriting" is a regular font, so no crops were sent. The
+    crop path and real handwriting accuracy need a page with real handwriting and its own
+    approval, after checking the governance `allLogs` capture.
