@@ -176,8 +176,9 @@ The opt-in azd composition in [handwriting-azure.md](handwriting-azure.md) prepa
 Foundry with a pinned vision deployment and Document Intelligence. It has no AI private
 endpoints: access relies on one approved workstation IPv4 with default Deny, which is
 not proof of private access. Provisioning those resources does not authorize a live run.
-Never widen the firewall or enable trusted-service bypass as a workaround; data-plane
-access to the provisioned environment is not yet established (see
+Never widen the firewall or enable trusted-service bypass as a workaround. Read-only
+data-plane access to the provisioned environment is verified from the approved IPv4 with
+the Microsoft corporate VPN off; on the VPN, requests fail with HTTP 403 (see
 [the deployment plan](../.azure/deployment-plan.md)). Other IaC, provisioning and any
 further network exception need separate approval.
 

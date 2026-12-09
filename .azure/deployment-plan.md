@@ -5,8 +5,9 @@ This is the project's deployment contract. `azure-prepare` fills it in,
 only after the approval below is recorded. Keep it aligned with `README.md`,
 `docs/`, `azure.yaml`, the hooks and the Bicep.
 
-Status: **Provisioned; management verification passed. Data-plane access blocked:
-authenticated read-only requests return HTTP 403 (network/firewall). Not ready for a live pilot.**
+Status: **Provisioned and verified. Authenticated read-only data-plane requests return HTTP 200
+from the approved workstation IPv4 when the Microsoft corporate VPN is off. No document has been
+processed; a live pilot still needs its own data, cost and page approval.**
 
 ## Preparation scope
 
@@ -97,6 +98,14 @@ do not rewrite history.
   with the existing adapter. The live catalog marks it Legacy and lists inference
   retirement on 2027-04-14. This is a short-lived PoC, not a production model commitment;
   migration/calibration is required before retirement and no accuracy is claimed.
+- 2026-12-02, user: the 403 comes from the Microsoft corporate VPN, which egresses through
+  several rotating public IPs, so the single allowed IPv4 stops matching. The user first chose
+  to allow the published Global Secure Access egress ranges, then withdrew that choice and
+  works off the VPN instead. Keep the single-IPv4 allowlist; no CIDR ranges, no bypass.
+- 2026-12-09, user: keep both AI accounts public-enabled with default Deny and only the user's
+  current public IPv4 (re-verified that day). Leave the two monitoring resources as recorded
+  under the monitoring exception: Azure Monitor cannot take IP rules, and disabling public
+  ingestion or query was offered and declined.
 
 ## Public exceptions and risks
 
@@ -104,10 +113,17 @@ do not rewrite history.
   tokens, disabled key authentication and default-deny IPv4 firewalls. Discover the
   current egress IP without echoing it and store it only in local azd state. An IP
   change requires an explicit local allowlist update; never fall back to all networks.
+  The Microsoft corporate VPN egresses through rotating public IPs: work with it off,
+  and rerun the read-only access check before any live call.
 - Monitoring: preserve starter core-profile public Azure Monitor endpoints with Entra
   authentication/resource permissions; Azure Monitor does not offer these AI-service
   IP ACLs. Enable AI metrics only, not request/response, prompt, completion or document
   content logging. No documents, images or literal recognized text in telemetry.
+  This template enables metrics only. Separately, a subscription governance policy
+  (found 2026-12-09) adds an `allLogs` diagnostic setting
+  on both AI accounts, routed to a central governance workspace outside this environment.
+  It is a company control: do not remove or override it. Confirm with the governance
+  owners what those categories capture before any document is processed.
 - Costs: S0 DI is metered by processed pages and the Standard model by tokens; no
   reserved throughput or always-on compute. No data calls are authorized in this
   assignment. Monitoring ingestion may still incur charges; its cap is not a hard
@@ -147,8 +163,10 @@ not waive any of them.
 - [x] Review effective Azure policy and static RBAC.
 - [x] Assert account/project roles have distinct intended scopes.
 - [x] Check captured logs/outputs for identifier/IP leakage before public reporting.
-- [ ] Verify `AllMetrics` only and IPv4 endpoint access with no inference/documents.
-- [ ] Record the environment-specific evidence below.
+- [x] Verify `AllMetrics` only and IPv4 endpoint access with no inference/documents
+  (2026-12-09; the template's setting is metrics-only, plus the governance policy's
+  `allLogs` setting recorded under the monitoring exception).
+- [x] Record the environment-specific evidence below.
 
 ### All validation checks pass
 
@@ -275,7 +293,7 @@ after deployment. A successful preview is not a deployment or recognition-qualit
 - Inventory contains only the two AI accounts, project and two monitoring resources;
   the model child was queried separately. No unrelated hosting/storage/VM resources.
   `azd show --environment handwriting-poc --no-prompt` passed.
-- **Unresolved blocker:** authenticated metadata GETs to DI model listing, OpenAI
+- **Blocker (resolved 2026-12-09, see below):** authenticated metadata GETs to DI model listing, OpenAI
   model listing and Foundry project connection listing return HTTP 403:
   `Access denied due to Virtual Network/Firewall rules.` No content was submitted.
   A native PowerShell HTTP test with an explicitly target-bound Entra token returned
@@ -293,3 +311,25 @@ after deployment. A successful preview is not a deployment or recognition-qualit
   and specific azd values, never in the public plan. Raw verification/policy/role
   evidence is in the same ignored directory. No document upload/inference/paid model
   or DI processing calls, destructive cleanup, application hosting or live CLI wiring.
+- 2026-12-02: the 403 still occurred with both Windows VPN profiles disconnected while
+  the Global Secure Access client was running; the allowed IPv4 matched the echo-service
+  egress. With user approval, the DI firewall default action was set to Allow for about
+  one minute: the same read-only GET returned 200, then Deny was restored and re-verified
+  (one IP rule, keys disabled). This proved the firewall was the gate. Azure Resource
+  Manager logged this workstation's management calls from shared Azure addresses, not
+  the home IPv4.
+- 2026-12-02: with user approval, a temporary Key Vault (Standard, default Deny, no
+  secrets) was created in the environment RG to read the client address Azure reports.
+  Subscription policy forced its public access to Disabled, so it reported none. It was
+  deleted and purged the same day and verified absent; no other resource was changed.
+- 2026-12-09, user off the Microsoft VPN: the egress IPv4 was stable across 16 samples and
+  matched the single allowed IP. Read-only GETs returned **HTTP 200** for DI model listing,
+  OpenAI model listing and Foundry project connection listing. No firewall change was made
+  for this. Both AI accounts: public Enabled, default Deny, exactly that one IPv4, no VNet
+  rules, keys disabled; Foundry bypass None. Project inherits the account's rules.
+- 2026-12-09: each AI account has the template's `metrics` setting (`AllMetrics` to this
+  environment's workspace, no logs) and the governance policy's `allLogs` setting noted
+  above. Monitoring resources keep public ingestion and query, Entra-authenticated.
+- 2026-12-09: the local `.azure/handwriting-poc` azd environment folder is no longer on the
+  workstation. Before any further `azd provision`, rebuild it from the live resources and
+  confirm `azd provision --preview` shows no changes.

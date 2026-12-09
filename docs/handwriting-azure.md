@@ -35,9 +35,17 @@ An empty IP never permits all networks. Preflight rejects CIDRs, IPv6, loopback 
 private addresses. Validate the actual egress path; a VPN/proxy/IP change or IPv6
 mismatch must fail closed, not trigger an unrestricted fallback.
 
+A corporate VPN can route the workstation through several rotating public IPs, so the
+single allowed IPv4 stops matching and every call returns HTTP 403 `Access denied due to
+Virtual Network/Firewall rules`. Work with the VPN off, check the egress IPv4 still
+matches the allowlist, and run a read-only model listing before any live call. Do not
+answer a 403 by adding VPN egress ranges or opening the firewall.
+
 The existing core Azure Monitor endpoints stay public and Entra-authenticated; they
 cannot use the AI account IP rules. Do not enable audit/request/response logging,
-prompt/completion telemetry or document content. Keep target IDs, resource names,
+prompt/completion telemetry or document content. A subscription governance policy may
+add its own diagnostic setting (for example `allLogs` to a central workspace); leave it in
+place and check what it captures before processing documents. Keep target IDs, resource names,
 endpoint hostnames, firewall addresses, deployment logs and ARM outputs in ignored
 local state, not public workflow logs or this repository. Public CI tests use only
 synthetic configuration and never deploy this workload.
