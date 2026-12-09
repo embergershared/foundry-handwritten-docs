@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Opt-in live recognition stage (`python -m handwritten_docs.recognize`): runs Document
+  Intelligence and the vision model on approved pages and writes `evidence.json` for
+  `analyze`, with every page's local inspection left unattested; one exact grant per
+  service, Entra-only clients, no resending of an ambiguous paid request. The vision
+  response now uses a strict structured-output schema. Not yet run against live services (#19).
 - Opt-in handwriting Azure composition: Foundry/project with a pinned regional vision
   deployment, single-service Document Intelligence, Entra-only scoped roles,
   default-deny workstation IPv4 firewalls and metrics-only diagnostics; existing
