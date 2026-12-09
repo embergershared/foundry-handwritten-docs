@@ -351,3 +351,11 @@ after deployment. A successful preview is not a deployment or recognition-qualit
   On azd 1.40.1, `azd provision --preview` does not run the `preprovision` hook, so
   preflight's IPv4 check never ran. Always run `set-deployment-tags.ps1` and
   `preflight.ps1` explicitly before a preview, and inspect the `networkAcls` delta.
+- 2026-12-09: `azd env refresh -e handwriting-poc` (read-only) restored the provisioning
+  outputs to the local environment; the inputs were unchanged. The opt-in
+  `handwritten_docs.recognize` stage (#19) reads the DI endpoint, OpenAI endpoint and
+  vision deployment from them. It was tested with fake clients only. Offline review found
+  that the original vision response schema used a free-form `usage` object and a length
+  limit, which strict structured outputs reject; the stage now uses a strict wire schema.
+  No live recognition call has been made. The first one is a synthetic-page smoke test,
+  which needs its own approval.

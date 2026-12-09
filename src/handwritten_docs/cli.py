@@ -1,4 +1,8 @@
-"""Local-only command line stages. Network adapters are intentionally not CLI switches."""
+"""Local-only command line stages. Network adapters are intentionally not CLI switches.
+
+Live recognition is the separate, opt-in `handwritten_docs.recognize` stage; this module
+never imports it or any network client.
+"""
 
 import argparse
 import json

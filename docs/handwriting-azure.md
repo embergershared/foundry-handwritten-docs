@@ -1,9 +1,12 @@
 # Handwriting PoC: Azure recognition resources
 
-The local CLI remains offline-only. These deployment assets prepare recognition
-resources; provisioning them does **not** authorize uploading a document, running
-inference, changing the CLI or claiming recognition quality. See
-[the PoC guide](handwriting-poc.md) and [the deployment contract](../.azure/deployment-plan.md).
+The local CLI stages remain offline-only. These deployment assets prepare recognition
+resources for the separate, opt-in
+[live recognition stage](handwriting-poc.md#live-recognition-opt-in), which reads this
+environment's `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
+`AZURE_VISION_DEPLOYMENT` outputs. Provisioning them does **not** authorize uploading a
+document, running inference or claiming recognition quality: every run needs its own
+approval file. See [the deployment contract](../.azure/deployment-plan.md).
 
 ## Minimal composition
 
