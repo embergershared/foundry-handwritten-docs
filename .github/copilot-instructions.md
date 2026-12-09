@@ -223,6 +223,9 @@ variables in `config.py`, never resends an ambiguous paid request, and writes ev
 `local_review` unattested. Keep `cli.py` free of any import of `services`, `recognize`,
 `openai` or `azure.identity` (a test checks it). The vision response model must stay
 valid for strict structured outputs (no free-form dicts, length limits or defaults).
+The model answers boxes in overview-image pixels; the stage converts them to display points
+and never clamps them. Changing the prompt's meaning bumps `PROMPT_VERSION` and the
+`prompt_version` setting together.
 Keep real PDFs, crops, review JSON and outputs in ignored `local-data/` or `artifacts/`.
 Only synthetic fixtures may enter git or public CI artifacts. Automatic eligibility is
 disabled until a locally supplied calibration reference exists, and still requires local

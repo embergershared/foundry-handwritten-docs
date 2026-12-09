@@ -221,7 +221,11 @@ foreach ($name in 'AZURE_TENANT_ID', 'AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT', 'AZ
 Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and OpenAI API
 `2024-10-21` with `max_retries=0`. The stage opens and closes them itself. The vision model
 answers in a strict structured-output schema that holds only what it can know; the model
-name, token usage and prompt version are added in code. `max_crops_per_page` (default 40)
+name, token usage and prompt version are added in code. The model gives its boxes in pixels
+of the page overview image it sees (the context gives the image's width and height): asked
+for display points, GPT-4.1 answered in pixels anyway. The stage converts them to display
+points before writing the evidence, and never clamps them, so a box outside the page still
+fails in `analyze`. `max_crops_per_page` (default 40)
 and `crop_margin_points` (default 12) bound the crops; more handwriting regions than the
 limit stop the page before the paid vision call. DI's text is not sent to the model, so
 the two transcriptions stay independent.
@@ -249,8 +253,12 @@ DI stores private operation continuation checkpoints. A lost submission response
 marked ambiguous and is **not** silently submitted/billed twice. Reconcile such an
 operation manually before retrying. Polling retries are bounded and logged without
 document content. Successful local analysis is reused without paid calls.
-Live endpoint compatibility, actual service usage/latency and retention remain unverified
-until a separately approved smoke test on a synthetic page.
+A synthetic-page smoke test (one page) passed end to end against the live services:
+`recognize`, `analyze` and `review-report`, in about 15 s and about 1,500 tokens (see
+[the deployment plan](../.azure/deployment-plan.md)). Its "handwriting" is a regular font, so
+DI found no handwritten words and no crops were sent: the crop path, real handwriting
+accuracy and service-side retention remain unverified until a page with real handwriting
+is approved.
 
 ## Validation and empirical limitations
 

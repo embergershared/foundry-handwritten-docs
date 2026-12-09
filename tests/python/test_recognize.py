@@ -46,6 +46,8 @@ SERVICE = ServiceSettings(
     openai_endpoint=OPENAI_ENDPOINT,
     vision_deployment="synthetic-deployment",
 )
+# The synthetic page renders upright at the default dpi: overview pixels per display point.
+SCALE = Settings().dpi / 72
 # Azure OpenAI strict structured outputs reject these keywords (Microsoft Learn,
 # "Structured outputs", JSON Schema support and limitations).
 UNSUPPORTED = {
@@ -66,11 +68,20 @@ UNSUPPORTED = {
 }
 
 
+def in_pixels(proposals: list[dict], scale: float) -> list[dict]:
+    """Display-point boxes as overview-image pixels: how the live model answers."""
+    return [p | {"box": {k: v * scale for k, v in p["box"].items()}} for p in proposals]
+
+
 class Fakes:
-    """Fake DI and vision clients that replay the synthetic demo evidence."""
+    """Fake DI and vision clients that replay the synthetic demo evidence.
+
+    The vision fake answers in overview pixels, as GPT-4.1 did in the first live smoke test.
+    """
 
     def __init__(self, demo_evidence: Path) -> None:
         page = read_json(demo_evidence, 20_000_000)["pages"][0]
+        self.display_proposals = page["vision"]["proposals"]
         raw = page["di"]
         poller = SimpleNamespace(
             result=AsyncMock(
@@ -81,8 +92,8 @@ class Fakes:
         self.di = SimpleNamespace(begin_analyze_document=AsyncMock(return_value=poller))
         parsed = VisionResponse(
             status="complete",
-            proposals=page["vision"]["proposals"],
-            protected=[],
+            proposals=in_pixels(self.display_proposals, SCALE),
+            protected=[{"x0": 20.0, "y0": 30.0, "x1": 40.0, "y1": 50.0}],
             protection_complete=False,
         )
         self.completion = SimpleNamespace(
@@ -169,7 +180,7 @@ def test_live_evidence_is_accepted_by_offline_analyze(demo: tuple, tmp_path: Pat
     assert evidence == read_json(output / "evidence.json", 20_000_000)
     page = evidence["pages"][0]
     assert page["local_review"] == UNATTESTED
-    assert page["vision"]["prompt_version"] == "literal-v1"
+    assert page["vision"]["prompt_version"] == "literal-v2"
     assert evidence["provenance"]["mode"] == "live"
     assert evidence["provenance"]["usage"]["prompt_tokens"] == 10
     text = (output / "evidence.json").read_text(encoding="utf-8")
@@ -181,6 +192,25 @@ def test_live_evidence_is_accepted_by_offline_analyze(demo: tuple, tmp_path: Pat
     analysis = analyze(source, output / "evidence.json", tmp_path / "run", "1", Settings())
     assert analysis.pages[0].annotations
     assert analysis.pages[0].protection_complete is False
+
+
+def test_vision_boxes_in_overview_pixels_become_display_points(
+    demo: tuple, tmp_path: Path
+) -> None:
+    source, fakes = demo
+    evidence = run(source, tmp_path / "recognized", fakes)
+    vision = evidence["pages"][0]["vision"]
+    expected = [p["box"] for p in fakes.display_proposals]
+    boxes = [p["box"] for p in vision["proposals"]]
+    assert len(boxes) == len(expected)
+    assert all(box == pytest.approx(want) for box, want in zip(boxes, expected, strict=True))
+    assert vision["protected"] == [{"x0": 10.0, "y0": 15.0, "x1": 20.0, "y1": 25.0}]
+    context = fakes.parse.call_args.kwargs["messages"][1]["content"][0]["text"]
+    assert "'image_width': 600" in context and "'image_height': 800" in context
+    assert "page overview image pixels" in context
+    labels = [part["text"] for part in fakes.parse.call_args.kwargs["messages"][1]["content"]
+              if part["type"] == "text" and part["text"].startswith("crop ")]  # fmt: skip
+    assert labels and all("overview pixel box" in label for label in labels)
 
 
 def test_completed_pages_are_reused_without_service_calls(demo: tuple, tmp_path: Path) -> None:

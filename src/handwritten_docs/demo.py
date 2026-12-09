@@ -151,7 +151,7 @@ def generate(output: Path, rotation: int = 0) -> tuple[Path, Path]:
                     "protected": [],
                     "protection_complete": False,
                     "model": "synthetic-offline-double",
-                    "prompt_version": "literal-v1",
+                    "prompt_version": settings.prompt_version,
                     "usage": {},
                 },
                 "local_review": {
