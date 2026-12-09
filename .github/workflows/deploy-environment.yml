@@ -111,6 +111,13 @@ jobs:
           ./scripts/set-deployment-tags.ps1
           Write-Output "Created the throwaway environment '$name' for the $env:CI_PROFILE profile."
 
+      # azd provision --preview runs no hooks, so the preprovision hook's
+      # preflight would only run at Provision. Run it here, read-only (it never
+      # registers providers), on the environment azd env new made the default.
+      - name: Preflight
+        shell: pwsh
+        run: ./scripts/preflight.ps1
+
       # The full preview goes only to this step's masked log.
       - name: Preview (what-if)
         id: preview

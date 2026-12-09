@@ -1,10 +1,11 @@
 [CmdletBinding()]
 param(
     # Registers the resource providers the enabled modules need instead of
-    # failing on them. The preprovision hook never passes it, so
-    # `azd provision --preview` stays read-only; run
+    # failing on them. Neither the preprovision hook nor the pull request
+    # deployment passes it, so preflight stays read-only; run
     # ./scripts/preflight.ps1 -RegisterProviders yourself when preflight
-    # reports an unregistered provider.
+    # reports an unregistered provider. `azd provision --preview` runs no
+    # hooks, so run ./scripts/preflight.ps1 before a preview.
     [switch] $RegisterProviders
 )
 
