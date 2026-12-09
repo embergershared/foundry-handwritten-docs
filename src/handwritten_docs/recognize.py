@@ -21,7 +21,13 @@ from azure.ai.documentintelligence.aio import DocumentIntelligenceClient
 from azure.core.exceptions import AzureError
 from azure.core.pipeline.transport import AsyncioRequestsTransport
 from azure.identity.aio import AzureCliCredential, get_bearer_token_provider
-from openai import APIError, APIStatusError, AsyncAzureOpenAI
+from openai import (
+    APIStatusError,
+    AsyncAzureOpenAI,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+    OpenAIError,
+)
 from PIL import Image
 from pydantic import ValidationError
 from pypdf import PdfReader
@@ -45,6 +51,15 @@ LOGGER = logging.getLogger(__name__)
 DI_MODEL = "prebuilt-layout"
 COGNITIVE_SERVICES_SCOPE = "https://cognitiveservices.azure.com/.default"
 UNATTESTED = {"reviewer": "", "protection_complete": False, "ocr_complete": False, "protected": []}
+# Their INFO records include request URLs, i.e. the service endpoints.
+SDK_LOGGERS = ("azure", "httpx", "httpcore", "openai")
+# The service answered: the outcome is known, so a later deliberate rerun may submit again.
+KNOWN_OUTCOME = (
+    APIStatusError,
+    LengthFinishReasonError,
+    ContentFilterFinishReasonError,
+    ValueError,
+)
 
 Clients = tuple[Any, Any]
 ClientFactory = Callable[[ServiceSettings, Settings], AbstractAsyncContextManager[Clients]]
@@ -212,9 +227,8 @@ async def recognize_page(
             vision = await vision_adapter.recognize(
                 page_png, crops, vision_context(geom, regions, words)
             )
-        except (APIStatusError, ValueError):
-            # The service answered (an error status, a refusal or an invalid result): the
-            # outcome is known, so a later deliberate rerun may submit again.
+        except KNOWN_OUTCOME:
+            # An error status, truncation, a content filter, a refusal or an invalid result.
             marker.unlink()
             raise
         # Any other failure (connection loss, timeout, cancellation) keeps the marker.
@@ -313,6 +327,8 @@ def main(argv: list[str] | None = None, client_factory: ClientFactory = open_cli
     parser.add_argument("--config", type=Path)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    for name in SDK_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
     try:
         service = load_service_settings()
     except ValidationError:
@@ -344,7 +360,7 @@ def main(argv: list[str] | None = None, client_factory: ClientFactory = open_cli
         PdfReadError,
         json.JSONDecodeError,
         AzureError,
-        APIError,
+        OpenAIError,
     ) as error:
         # Never log service messages, endpoints, document text, file names or identifiers.
         status = getattr(error, "status_code", None)

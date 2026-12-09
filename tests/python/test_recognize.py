@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from openai import APIConnectionError
+from openai import APIConnectionError, ContentFilterFinishReasonError, LengthFinishReasonError
 from openai.lib._parsing._completions import type_to_response_format_param
 
 from handwritten_docs.config import (
@@ -27,7 +27,14 @@ from handwritten_docs.config import (
 from handwritten_docs.demo import generate
 from handwritten_docs.models import Box, Geometry, Word
 from handwritten_docs.pipeline import analyze
-from handwritten_docs.recognize import UNATTESTED, crop_regions, main, recognize_pages
+from handwritten_docs.recognize import (
+    SDK_LOGGERS,
+    UNATTESTED,
+    crop_regions,
+    main,
+    open_clients,
+    recognize_pages,
+)
 from handwritten_docs.services import Authorization, RecognitionAuthorization, VisionResponse
 from handwritten_docs.storage import file_hash, read_json, write_json
 
@@ -325,3 +332,42 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     with caplog.at_level(logging.ERROR):
         assert main([*bad, "--authorization", str(approval)], fakes.factory) == 1
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "make_error",
+    [
+        lambda fakes: LengthFinishReasonError(completion=fakes.completion),
+        lambda fakes: ContentFilterFinishReasonError(),
+    ],
+)
+def test_parse_helper_errors_are_known_outcomes_and_clean_exits(
+    demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_error: Any
+) -> None:
+    source, fakes = demo
+    fakes.parse.side_effect = make_error(fakes)
+    values = [SERVICE.tenant_id, DI_ENDPOINT, OPENAI_ENDPOINT, SERVICE.vision_deployment]
+    for name, value in zip(SERVICE_ENVIRONMENT.values(), values, strict=True):
+        monkeypatch.setenv(name, value)
+    approval = tmp_path / "approval.json"
+    write_json(approval, grants(source))
+    output = tmp_path / "recognized"
+    args = [str(source), "--output", str(output), "--pages", "1"]
+    assert main([*args, "--authorization", str(approval)], fakes.factory) == 1
+    assert not (output / "recognition" / "page-1-vision-submission.json").exists()
+    assert all(logging.getLogger(name).level == logging.WARNING for name in SDK_LOGGERS)
+
+
+def test_open_clients_builds_entra_clients_without_any_request() -> None:
+    async def build() -> Any:
+        async with open_clients(SERVICE, Settings()) as (di_client, openai_client):
+            assert di_client._config.api_version == "2024-11-30"
+            assert di_client._config.retry_policy.total_retries == 0
+            transport = type(di_client._client._pipeline._transport).__name__
+            assert transport == "AsyncioRequestsTransport"
+            assert openai_client.max_retries == 0
+            assert openai_client._api_version == SERVICE.openai_api_version
+            assert not openai_client.is_closed()
+        return openai_client
+
+    assert asyncio.run(build()).is_closed()
