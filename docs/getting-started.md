@@ -44,8 +44,13 @@ azd auth login --tenant-id $tenantId
 azd env new $environment --subscription $subscriptionId --location $location
 azd env set DEPLOYMENT_PROFILE $deploymentProfile
 .\scripts\set-deployment-tags.ps1
+.\scripts\preflight.ps1
 azd provision --preview -e $environment
 ```
+
+`azd provision --preview` runs no hooks, so preflight runs on its own first. It
+checks the default azd environment, which `azd env new` has just set to
+`$environment`. For `full`, set the operator principal below before running it.
 
 The `full` profile additionally requires an operator principal, because it
 grants VM sign-in rights:
@@ -70,15 +75,16 @@ see [Bastion access](deployment.md#standard-bastion-access-full-profile-only).
 Preview is not deployment. Do not run `azd provision` or `azd up` until the
 validation gate and deployment approval are complete.
 
-Run `set-deployment-tags.ps1` once after creating an environment. AZD resolves
-required Bicep inputs before `preprovision` hooks run; the script seeds those
-first-use values, including the stable subscription code, and the hook refreshes
-update metadata on later provisions. When `AZURE_SUBSCRIPTION_ID` is not set,
-the script uses the subscription the Azure CLI is signed in to, and both scripts
-fail if the Azure CLI and `azd` target different subscriptions. The subscription
-code comes from a final `-<N>` display-name token (`-1` gives `s1`), a delimited
-`s<N>` token (`Contoso-s2-Sandbox` gives `s2`), or the subscription ID. To
-target another tenant or subscription, see
+Run `set-deployment-tags.ps1` once after creating an environment. A preview
+runs no hooks, and AZD resolves required Bicep inputs before `preprovision`
+hooks run; the script seeds those first-use values, including the stable
+subscription code, and the hook refreshes update metadata on later provisions.
+When `AZURE_SUBSCRIPTION_ID` is not set, the script uses the subscription the
+Azure CLI is signed in to, and both scripts fail if the Azure CLI and `azd`
+target different subscriptions. The subscription code comes from a final
+`-<N>` display-name token (`-1` gives `s1`), a delimited `s<N>` token
+(`Contoso-s2-Sandbox` gives `s2`), or the subscription ID. To target another
+tenant or subscription, see
 [Deploy to another tenant or subscription](deployment.md#deploy-to-another-tenant-or-subscription).
 
 Environments deployed by an earlier revision with Azure Monitor private link

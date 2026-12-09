@@ -390,7 +390,7 @@ Test-Case 'the preprovision hook runs preflight without -RegisterProviders' {
     foreach ($relative in @('azure.yaml', 'scripts/adopt-conventions.ps1')) {
         $text = Get-Content -LiteralPath (Get-RepoPath $relative) -Raw
         Assert-Match -Actual $text -Pattern '(?m)^\s*\./scripts/preflight\.ps1\s*$' -Message "'$relative' must run preflight with no arguments."
-        Assert-NotMatch -Actual $text -Pattern 'RegisterProviders' -Message "'$relative' must never register providers: azd provision --preview has to stay read-only."
+        Assert-NotMatch -Actual $text -Pattern 'RegisterProviders' -Message "'$relative' must never register providers: preflight has to stay read-only."
     }
 }
 

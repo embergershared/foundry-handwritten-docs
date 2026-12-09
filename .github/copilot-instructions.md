@@ -237,6 +237,7 @@ Use the project `.venv`: `.venv\Scripts\python -m pytest -q`,
 ./scripts/build-catalog.ps1 -Check        # the generated catalog files are current
 ./scripts/build-docs.ps1 -Check           # the generated doc tables are current
 az bicep format --file <file>.bicep       # CI fails on unformatted Bicep
+./scripts/preflight.ps1                   # read-only checks; the preview runs no azd hooks
 azd provision --preview -e <environment>  # what would change in Azure; changes nothing
 ```
 

@@ -51,6 +51,17 @@ Test-Case 'the runner gets a one-tenant catalog that naming accepts, and bad var
         -Message 'The job must write the catalog before anything compiles Bicep.'
 }
 
+Test-Case 'the job runs preflight itself before the preview, and never registers providers' {
+    # azd provision --preview runs no hooks (azd skips its hooks middleware on --preview),
+    # so the preprovision hook cannot be what checks the configuration before the what-if.
+    $deploy = Get-Content -LiteralPath (Join-Path $workflowRoot 'deploy-environment.yml') -Raw
+    Assert-Match -Actual $deploy `
+        -Pattern '(?ms)- name: Create the environment\b.*?^\s*(?:run:\s*)?\./scripts/preflight\.ps1\s*$.*?azd provision --preview' `
+        -Message 'Preflight must run on its own, after the environment is created and before azd provision --preview.'
+    Assert-NotMatch -Actual $deploy -Pattern 'RegisterProviders' `
+        -Message 'The workflow must never register providers: preflight stays read-only, as the preview does.'
+}
+
 Test-Case 'only infrastructure changes deploy, and a manual run deploys its one profile' {
     foreach ($path in @('infra/main.bicep', 'infra/modules/network/main.bicep', 'scripts/preflight.ps1', 'azure.yaml', '.github/workflows/deploy-environment.yml', 'infra\core\naming.bicep')) {
         Assert-True -Condition (Test-InfrastructureChange -Path @('README.md', $path)) -Message "'$path' must count as an infrastructure change."

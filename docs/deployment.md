@@ -62,9 +62,9 @@ preflight failure. Preflight drops it from the check when `shutdownSchedules`
 is disabled.
 
 The failure names each unregistered provider with the command that registers
-it. The `preprovision` hook never registers providers on its own, so
-`azd provision --preview` stays read-only. Either run the printed commands, or
-let preflight register them and continue:
+it. Neither the `preprovision` hook nor the pull request deployment registers
+providers on its own, so preflight stays read-only. Either run the printed
+commands, or let preflight register them and continue:
 
 ```powershell
 .\scripts\preflight.ps1 -RegisterProviders
@@ -196,14 +196,18 @@ subscription. To target another one:
 
 ## 2. Validate
 
-Run the test suite, then preview. The suite covers naming equivalence and
-name-rule compliance, module catalog conformance, `az bicep build` and
-`az bicep lint` over `infra/main.bicep` and every catalog module, the shape of
-every module's dependency resource IDs with optional inputs at their defaults,
-and the `core`/`private`/`full` profile matrix. The pre-provision hook then checks
-configuration dependencies, provider registration for the modules actually
-enabled, target location, and — only when the relevant feature is on — operator
-IDs, VM SKU quota/restrictions, and Windows image visibility.
+Run the test suite, then preflight, then preview. The suite covers naming
+equivalence and name-rule compliance, module catalog conformance,
+`az bicep build` and `az bicep lint` over `infra/main.bicep` and every catalog
+module, the shape of every module's dependency resource IDs with optional
+inputs at their defaults, and the `core`/`private`/`full` profile matrix.
+Preflight then checks configuration dependencies, provider registration for
+the modules actually enabled, target location, and — only when the relevant
+feature is on — operator IDs, VM SKU quota/restrictions, and Windows image
+visibility. `azd provision --preview` runs no hooks, so run preflight yourself
+first; it checks the default azd environment, so select the one you preview
+(`azd env select <environment>`). `azd provision` runs it again as the
+`preprovision` hook.
 
 Once set up, the [pull request deployments](ci-deployment.md) run this
 preview and a real throwaway deployment for every pull request that changes
@@ -214,6 +218,8 @@ Get-ChildItem -Recurse -Filter *.json |
   ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json | Out-Null }
 .\scripts\build-catalog.ps1 -Check
 .\tests\run-tests.ps1
+azd env select <environment>
+.\scripts\preflight.ps1
 azd provision --preview -e <environment>
 ```
 
