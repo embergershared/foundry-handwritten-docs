@@ -17,3 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the README rules keep them (#5).
 - Repository created from
   [embergershared/azd-private-starter-template](https://github.com/embergershared/azd-private-starter-template).
+
+### Fixed
+- Pull request deployments run preflight in their own step before the what-if, because
+  `azd provision --preview` runs no hooks; the docs no longer say the preview runs preflight (#17).
