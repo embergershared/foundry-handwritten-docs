@@ -26,7 +26,7 @@ class Settings(BaseModel):
     style_threshold: float = Field(default=0.99, ge=0, le=1)
     calibration_id: str | None = None
     algorithm: str = "uniform-mask-v1"
-    prompt_version: str = "literal-v1"
+    prompt_version: str = "literal-v2"
     di_api_version: str = "2024-11-30"
     font_path: Path | None = None
     font_license_path: Path | None = None

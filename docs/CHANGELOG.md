@@ -28,5 +28,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [embergershared/azd-private-starter-template](https://github.com/embergershared/azd-private-starter-template).
 
 ### Fixed
+- Live recognition: the vision model's boxes, which come back in overview-image pixels, are
+  converted to page points, so `analyze` accepts live evidence (prompt `literal-v2`). A
+  synthetic-page smoke test now passes end to end against the live services (#21).
 - Pull request deployments run preflight in their own step before the what-if, because
   `azd provision --preview` runs no hooks; the docs no longer say the preview runs preflight (#17).

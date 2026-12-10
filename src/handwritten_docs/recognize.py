@@ -35,7 +35,7 @@ from pypdf.errors import PdfReadError
 
 from .config import ServiceSettings, Settings, load_service_settings, load_settings
 from .extraction import parse_di
-from .models import Box, Geometry, Word
+from .models import Box, Geometry, VisionResult, Word
 from .pdf import geometry, open_pdf, render
 from .pipeline import protect_output
 from .services import (
@@ -130,14 +130,52 @@ def crop_regions(words: list[Word], geom: Geometry, margin: float, limit: int) -
     return sorted(regions, key=lambda b: (b.y0, b.x0))
 
 
-def vision_context(geom: Geometry, regions: list[Box], words: list[Word]) -> dict[str, Any]:
-    """Geometry only: DI text is withheld so the two transcriptions stay independent."""
+def image_scale(geom: Geometry, size: tuple[int, int]) -> tuple[float, float]:
+    """Overview pixels per display point; the rendered page is display-oriented."""
+    return size[0] / geom.width, size[1] / geom.height
+
+
+def to_pixels(box: Box, scale: tuple[float, float]) -> dict[str, float]:
+    sx, sy = scale
     return {
-        "coordinates": "display points, top-left origin",
-        "page_width": geom.width,
-        "page_height": geom.height,
-        "crops": [region.model_dump() for region in regions],
-        "handwriting_word_boxes": [w.box.model_dump() for w in words if w.handwritten],
+        "x0": round(box.x0 * sx, 1),
+        "y0": round(box.y0 * sy, 1),
+        "x1": round(box.x1 * sx, 1),
+        "y1": round(box.y1 * sy, 1),
+    }
+
+
+def to_display(box: Box, scale: tuple[float, float]) -> Box:
+    sx, sy = scale
+    return Box(x0=box.x0 / sx, y0=box.y0 / sy, x1=box.x1 / sx, y1=box.y1 / sy)
+
+
+def in_display_points(vision: VisionResult, scale: tuple[float, float]) -> VisionResult:
+    """The model answers in overview pixels (it ignores points); evidence uses display points.
+
+    Boxes are only rescaled, never clamped: one outside the page still fails in `analyze`.
+    """
+    return vision.model_copy(
+        update={
+            "proposals": [
+                p.model_copy(update={"box": to_display(p.box, scale)}) for p in vision.proposals
+            ],
+            "protected": [to_display(box, scale) for box in vision.protected],
+        }
+    )
+
+
+def vision_context(
+    geom: Geometry, size: tuple[int, int], regions: list[Box], words: list[Word]
+) -> dict[str, Any]:
+    """Geometry only: DI text is withheld so the two transcriptions stay independent."""
+    scale = image_scale(geom, size)
+    return {
+        "coordinates": "page overview image pixels, top-left origin",
+        "image_width": size[0],
+        "image_height": size[1],
+        "crops": [to_pixels(region, scale) for region in regions],
+        "handwriting_word_boxes": [to_pixels(w.box, scale) for w in words if w.handwritten],
     }
 
 
@@ -206,14 +244,14 @@ async def recognize_page(
         ).recognize(page_png, work / f"page-{number}-di-operation.json")
         words = parse_di(raw, geom)
         regions = crop_regions(words, geom, service.crop_margin_points, service.max_crops_per_page)
-        crops = [
-            (
-                f"crop {index} of {len(regions)}: display box "
-                f"{r.x0:.1f},{r.y0:.1f},{r.x1:.1f},{r.y1:.1f}",
-                png_bytes(image.crop(geom.pixels(r, image.size))),
+        scale = image_scale(geom, image.size)
+        crops = []
+        for index, region in enumerate(regions, start=1):
+            box = to_pixels(region, scale)
+            label = f"crop {index} of {len(regions)}: overview pixel box " + ",".join(
+                f"{box[k]:.1f}" for k in ("x0", "y0", "x1", "y1")
             )
-            for index, r in enumerate(regions, start=1)
-        ]
+            crops.append((label, png_bytes(image.crop(geom.pixels(region, image.size)))))
         vision_adapter = FoundryVision(
             openai_client,
             grants.vision,
@@ -225,12 +263,13 @@ async def recognize_page(
         write_json(marker, {"key": key, "status": "submitting"})
         try:
             vision = await vision_adapter.recognize(
-                page_png, crops, vision_context(geom, regions, words)
+                page_png, crops, vision_context(geom, image.size, regions, words)
             )
         except KNOWN_OUTCOME:
             # An error status, truncation, a content filter, a refusal or an invalid result.
             marker.unlink()
             raise
+        vision = in_display_points(vision, scale)
         # Any other failure (connection loss, timeout, cancellation) keeps the marker.
         result = {
             "key": key,
