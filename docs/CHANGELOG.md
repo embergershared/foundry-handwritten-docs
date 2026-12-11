@@ -28,6 +28,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [embergershared/azd-private-starter-template](https://github.com/embergershared/azd-private-starter-template).
 
 ### Fixed
+- Handwriting infrastructure: the vision deployment defaults to 50 capacity units (50,000
+  tokens per minute); 10 could not fit one real page's request. A first real handwritten page
+  now runs end to end, and the docs say to turn Global Secure Access off before a run (#23).
 - Live recognition: the vision model's boxes, which come back in overview-image pixels, are
   converted to page points, so `analyze` accepts live evidence (prompt `literal-v2`). A
   synthetic-page smoke test now passes end to end against the live services (#21).

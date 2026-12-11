@@ -26,7 +26,7 @@ function Get-HandwritingDeploymentSettings {
         AZURE_VISION_DEPLOYMENT = 'handwriting-vision'
         AZURE_VISION_MODEL = 'gpt-4.1'
         AZURE_VISION_MODEL_VERSION = '2025-04-14'
-        AZURE_VISION_CAPACITY = '10'
+        AZURE_VISION_CAPACITY = '50'
     }
     $settings = @{}
     foreach ($name in $defaults.Keys) {
