@@ -208,14 +208,23 @@ source or page fails before anything is billed. Having a sample is not consent.
 Settings come only from the environment, read once in `config.py`: `AZURE_TENANT_ID`,
 `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
 `AZURE_VISION_DEPLOYMENT`, which are the azd environment's provisioning outputs. Sign-in is
-the Azure CLI's, pinned to that tenant; keys are never used. Two optional variables tune
-what DI and the vision model see: `HANDWRITTEN_DOCS_RENDER_DPI` (72 to 300, default 300),
-the resolution of the page image sent to both services, and `HANDWRITTEN_DOCS_DI_FEATURES`,
-a comma-separated list of DI add-ons (`ocrHighResolution`, `formulas`; default
-`ocrHighResolution`, a paid add-on; set it to an empty value for none). The
+the Azure CLI's, pinned to that tenant; keys are never used.
+
+What DI and the vision model see is a named profile, chosen with the optional
+`HANDWRITTEN_DOCS_RECOGNITION_PROFILE` variable:
+
+| Profile | Page image sent to both services | DI add-ons |
+|---|---|---|
+| `144dpi` (default) | 144 dpi | none |
+| `300dpi-ocrhighres` | 300 dpi | `ocrHighResolution` (paid add-on) |
+
+Both scored well on the first measured page, each better on different rows (see
+[Recognition inputs measured](#recognition-inputs-measured)), so tuning runs a page with one,
+then the other, into two output folders and compares them. The profile, render dpi and
+add-ons are recorded in `evidence.json` under `provenance.recognition`. A new profile is one
+entry in `RECOGNITION_PROFILES` in `config.py`; an unknown name fails before any call. The
 analysis raster keeps its own `dpi`: DI and vision coordinates are scaled by page size, so
-the two may differ. The defaults change only on measured evidence (see
-[Recognition inputs measured](#recognition-inputs-measured)). Before each run, turn the
+the two may differ. The default changes only on measured evidence. Before each run, turn the
 corporate VPN and the Global Secure Access client off, confirm the egress IPv4 still matches the allowlist and make a read-only
 model listing call (see [handwriting-azure.md](handwriting-azure.md)).
 
@@ -231,6 +240,17 @@ foreach ($name in 'AZURE_TENANT_ID', 'AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT', 'AZ
 (Get-FileHash local-data\<file>.pdf -Algorithm SHA256).Hash.ToLowerInvariant()
 .venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>
 .venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>\evidence.json --output artifacts\<run>
+```
+
+To run the same page with the other profile, set it and use a new output folder (a folder
+already holding the page with other inputs is refused); remove the variable to go back to
+the default:
+
+```powershell
+$env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '300dpi-ocrhighres'
+.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>-300dpi-ocrhighres
+.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>-300dpi-ocrhighres\evidence.json --output artifacts\<run>-300dpi-ocrhighres
+Remove-Item Env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE
 ```
 
 Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and OpenAI API
@@ -261,17 +281,18 @@ match the reference exactly.
 
 | Render dpi, DI add-ons | Exact rows | Character accuracy | Text on blank rows | Single-letter cells read | Prompt tokens |
 |---|---|---|---|---|---|
-| 144, none | **65/79** | **97.1%** | 1/5 | 0/6 | 10,463 |
+| 144, none (profile `144dpi`, default) | **65/79** | **97.1%** | 1/5 | 0/6 | 10,463 |
 | 200, none | 49/79 | 94.5% | 1/5 | 0/6 | 9,763 |
 | 300, none | 63/79 | 96.6% | 3/5 | 0/6 | 11,474 |
-| 300, `ocrHighResolution` (default) | 63/79 | 96.8% | **0/5** | **2/6** | 11,511 |
+| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`) | 63/79 | 96.8% | **0/5** | **2/6** | 11,511 |
 
-- 200 dpi is clearly worse. 144 dpi and 300 dpi with `ocrHighResolution` differ by two
-  rows, each reading rows the other misses; neither is better everywhere.
-- The default is 300 dpi with `ocrHighResolution`, the owner's choice: it is the only one
-  that read any of the single-letter cells DI otherwise leaves empty, and the only one that
-  put no text on blank areas. It also gave the fewest table cells left empty where the page
-  has writing (4, against 7 at 144 dpi).
+- 200 dpi is clearly worse, and 300 dpi without the add-on puts the most text on blank areas.
+- 144 dpi and 300 dpi with `ocrHighResolution` differ by two rows, each reading rows the
+  other misses; neither is better everywhere. 144 dpi reads the most rows exactly; 300 dpi
+  with the add-on is the only one that read any of the single-letter cells DI otherwise
+  leaves empty, the only one that put no text on blank areas, and left the fewest table cells
+  empty where the page has writing (4, against 7 at 144 dpi). Both are kept as profiles, with
+  144 dpi as the default, so later changes can be measured with each.
 - Eleven rows are wrong in both: four single-letter cells left empty and the same word-level
   misreads. Changing the image does not fix them; the per-line vision pass (#27) is meant to.
 - The reference was pre-filled from the 144 dpi run, so where a misreading was not noticed it

@@ -2,9 +2,9 @@
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Settings(BaseModel):
@@ -48,6 +48,16 @@ def load_settings(path: Path | None = None) -> Settings:
     return settings.model_copy(update={"font_path": Path(font)}) if font else settings
 
 
+# Named recognition inputs: the page image sent to DI and the vision model. Switch with
+# HANDWRITTEN_DOCS_RECOGNITION_PROFILE to compare runs (docs/handwriting-poc.md, "Recognition
+# inputs measured"). The first one is the default; a new profile is one more entry here.
+RECOGNITION_PROFILES: dict[str, dict[str, Any]] = {
+    "144dpi": {"render_dpi": 144, "di_features": ()},
+    "300dpi-ocrhighres": {"render_dpi": 300, "di_features": ("ocrHighResolution",)},
+}
+DEFAULT_RECOGNITION_PROFILE = next(iter(RECOGNITION_PROFILES))
+
+
 class ServiceSettings(BaseModel):
     """Live recognition targets. Kept out of Settings so analysis digests do not change."""
 
@@ -59,12 +69,24 @@ class ServiceSettings(BaseModel):
     openai_api_version: str = "2024-10-21"
     max_crops_per_page: int = Field(default=40, ge=0, le=200)
     crop_margin_points: float = Field(default=12, ge=0, le=72)
-    # The page image sent to DI and vision. Separate from the analysis `Settings.dpi`, which
-    # drives export masks; DI coordinates are scaled by page size, so the two may differ.
-    # 300 dpi with ocrHighResolution read the most of the short marks DI otherwise missed and
-    # put no text on blank areas in the first page measured (docs/handwriting-poc.md).
-    render_dpi: int = Field(default=300, ge=72, le=300)
-    di_features: tuple[Literal["ocrHighResolution", "formulas"], ...] = ("ocrHighResolution",)
+    # Filled from the profile. Separate from the analysis `Settings.dpi`, which drives export
+    # masks; DI coordinates are scaled by page size, so the two may differ.
+    recognition_profile: str = DEFAULT_RECOGNITION_PROFILE
+    render_dpi: int = Field(ge=72, le=300)
+    di_features: tuple[Literal["ocrHighResolution", "formulas"], ...]
+
+    @model_validator(mode="before")
+    @classmethod
+    def apply_profile(cls, data: Any) -> Any:
+        """Fill the render dpi and DI add-ons from the named profile."""
+        if isinstance(data, dict):
+            profile = data.get("recognition_profile", DEFAULT_RECOGNITION_PROFILE)
+            if profile not in RECOGNITION_PROFILES:
+                raise ValueError(
+                    "unknown recognition profile; use one of: " + ", ".join(RECOGNITION_PROFILES)
+                )
+            data = RECOGNITION_PROFILES[profile] | data
+        return data
 
 
 # The azd environment exposes these names as provisioning outputs.
@@ -75,10 +97,7 @@ SERVICE_ENVIRONMENT = {
     "vision_deployment": "AZURE_VISION_DEPLOYMENT",
 }
 # Optional recognition tuning; unset keeps the ServiceSettings defaults.
-SERVICE_OPTIONS = {
-    "render_dpi": "HANDWRITTEN_DOCS_RENDER_DPI",
-    "di_features": "HANDWRITTEN_DOCS_DI_FEATURES",
-}
+SERVICE_OPTIONS = {"recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE"}
 
 
 def load_service_settings() -> ServiceSettings:
@@ -89,8 +108,6 @@ def load_service_settings() -> ServiceSettings:
     if missing:
         raise ValueError("missing live recognition settings: " + ", ".join(missing))
     values: dict = {key: os.environ[name].strip() for key, name in SERVICE_ENVIRONMENT.items()}
-    if dpi := os.environ.get(SERVICE_OPTIONS["render_dpi"], "").strip():
-        values["render_dpi"] = dpi
-    if (features := os.environ.get(SERVICE_OPTIONS["di_features"])) is not None:
-        values["di_features"] = tuple(f.strip() for f in features.split(",") if f.strip())
+    if profile := os.environ.get(SERVICE_OPTIONS["recognition_profile"], "").strip():
+        values["recognition_profile"] = profile
     return ServiceSettings(**values)

@@ -332,6 +332,11 @@ async def recognize_pages(
                 "document_intelligence": grants.document_intelligence.data_permission_reference,
                 "vision": grants.vision.data_permission_reference,
             },
+            "recognition": {
+                "profile": service.recognition_profile,
+                "render_dpi": service.render_dpi,
+                "di_features": sorted(service.di_features),
+            },
             "document_intelligence": {"api_version": settings.di_api_version, "model": DI_MODEL},
             "vision": {
                 "deployment": service.vision_deployment,

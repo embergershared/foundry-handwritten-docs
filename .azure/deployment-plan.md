@@ -418,4 +418,5 @@ after deployment. A successful preview is not a deployment or recognition-qualit
     with the add-on, and three vision calls; not checked against billing.
   - Scores against the owner's corrected transcription are in
     [handwriting-poc.md](../docs/handwriting-poc.md#recognition-inputs-measured). The owner
-    chose 300 dpi with `ocrHighResolution` as the default.
+    kept 144 dpi and 300 dpi with `ocrHighResolution` as two switchable profiles, 144 dpi by
+    default.
