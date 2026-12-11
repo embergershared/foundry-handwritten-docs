@@ -201,7 +201,7 @@ Settings come only from the environment, read once in `config.py`: `AZURE_TENANT
 `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
 `AZURE_VISION_DEPLOYMENT`, which are the azd environment's provisioning outputs. Sign-in is
 the Azure CLI's, pinned to that tenant; keys are never used. Before each run, turn the
-corporate VPN off, confirm the egress IPv4 still matches the allowlist and make a read-only
+corporate VPN and the Global Secure Access client off, confirm the egress IPv4 still matches the allowlist and make a read-only
 model listing call (see [handwriting-azure.md](handwriting-azure.md)).
 
 **PowerShell (workstation), repository root:**
@@ -256,9 +256,12 @@ document content. Successful local analysis is reused without paid calls.
 A synthetic-page smoke test (one page) passed end to end against the live services:
 `recognize`, `analyze` and `review-report`, in about 15 s and about 1,500 tokens (see
 [the deployment plan](../.azure/deployment-plan.md)). Its "handwriting" is a regular font, so
-DI found no handwritten words and no crops were sent: the crop path, real handwriting
-accuracy and service-side retention remain unverified until a page with real handwriting
-is approved.
+DI found no handwritten words and no crops were sent. A first real handwritten page then ran
+end to end with five crops (about 10,500 prompt tokens in one request, which is why the
+vision deployment needs more than 10 capacity units). DI found 172 handwritten words, but
+the vision model returned only 30 words in 12 short proposals, none agreeing with DI, so
+every word stayed pending review. Vision coverage and accuracy on dense pages are not yet
+usable; service-side retention remains unverified.
 
 ## Validation and empirical limitations
 

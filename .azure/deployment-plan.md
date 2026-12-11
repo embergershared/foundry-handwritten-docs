@@ -48,7 +48,7 @@ are recorded below.
 |---|---|
 | Resource group | Existing subscription-scope naming/tags; fail before changes if the proposed group is not new |
 | Foundry account/project | Reuse existing AIServices S0 module and project; system-assigned identities; keys disabled |
-| Vision deployment | `handwriting-vision`: `gpt-4.1`, pinned `2025-04-14`, regional `Standard`, capacity 10 (10,000 TPM), no automatic upgrade |
+| Vision deployment | `handwriting-vision`: `gpt-4.1`, pinned `2025-04-14`, regional `Standard`, capacity 50 (50,000 TPM; raised from 10 on 2026-12-10, see below), no automatic upgrade |
 | Document Intelligence | New single-service `FormRecognizer` S0 account; custom subdomain for Entra authentication; GA API `2024-11-30` used by the application |
 | AI service firewalls | Public network enabled, ACL default Deny, exactly one approved workstation IPv4; Foundry bypass None, DI has no supported trusted-service bypass |
 | Operator access | OpenAI User at Foundry account; Azure AI User at project; Cognitive Services User at DI account; explicit current operator only |
@@ -380,3 +380,33 @@ after deployment. A successful preview is not a deployment or recognition-qualit
   - Not covered: the synthetic "handwriting" is a regular font, so no crops were sent. The
     crop path and real handwriting accuracy need a page with real handwriting and its own
     approval, after checking the governance `allLogs` capture.
+- 2026-12-10: first real-handwriting test, one page of an owner-supplied scanned PDF,
+  approved by the owner for that page only (PDF, approval and outputs in ignored local
+  folders; no document text recorded here).
+  - Governance `allLogs` check: both AI accounts send Audit, RequestResponse, Azure OpenAI
+    request usage and Trace logs to a governance Log Analytics workspace outside this
+    environment. The 2026-12-09 synthetic runs' 34 records there hold only metadata (times,
+    sizes, API path, caller object ID, model, token counts); none contains the page's words.
+    This matches Microsoft Learn ("Enable diagnostic logging for Microsoft Foundry").
+  - Access: with no VPN connected but the Global Secure Access client running, both accounts
+    returned 403 although the egress IPv4 still matched. Its forwarding profile has DNS suffix
+    rules for `openai.azure.com` and `cognitiveservices.azure.com`. With the client turned off
+    by the owner, read-only listings answered 200. The firewall was not changed.
+  - First attempt: DI analyzed the page (174 words, 172 handwritten, 5 context crops); the
+    vision call returned 429. The request carried about 9,700 image tokens, more than the
+    deployment's 10,000 tokens-per-minute capacity allows with the prompt. The DI result was
+    kept through its operation token, so the page was not submitted to DI twice.
+  - Capacity raised from 10 to 50 (#23): preflight (SKU limits and regional quota) passed;
+    `azd provision --preview` showed `sku.capacity: 10 => 50` as the only real change, with
+    the usual `last-updated-on` tags and read-only fields, no creates or deletes, and no
+    firewall, role, key, public-access or diagnostics change. `azd provision` succeeded
+    (about 2 minutes); afterwards the deployment shows 50,000 tokens and 50 requests per
+    minute, and both firewalls still default Deny with the one IPv4 and keys disabled.
+  - Rerun: vision answered in 16.4 s, 10,463 prompt and 684 completion tokens; `analyze` and
+    `review-report` completed. About 3.5 US cents in all (one DI page and one vision call, at
+    list prices, not checked against billing).
+  - Result: all 172 handwritten words are grounded and left pending review; none is eligible
+    for automatic replacement. The vision model returned only 12 short proposals (30 words)
+    for the 172 handwritten words, and the 12 it placed on DI words all disagree with DI.
+    On a dense real page the current prompt does not give a usable second transcription;
+    that is a recognition-quality follow-up, not an infrastructure one.
