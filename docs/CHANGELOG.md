@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Live recognition: two named recognition profiles, `144dpi` (default) and `300dpi-ocrhighres`
+  (300 dpi with Document Intelligence's `ocrHighResolution` add-on), switched with
+  `HANDWRITTEN_DOCS_RECOGNITION_PROFILE` and recorded in `evidence.json`; their scores on a
+  first real page are in the docs. Ink that Document Intelligence did not turn into words is
+  now flagged for review, with no text filled in (#26).
 - Opt-in live recognition stage (`python -m handwritten_docs.recognize`): runs Document
   Intelligence and the vision model on approved pages and writes `evidence.json` for
   `analyze`, with every page's local inspection left unattested; one exact grant per
