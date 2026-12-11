@@ -20,6 +20,7 @@ from openai.lib._parsing._completions import type_to_response_format_param
 
 from handwritten_docs.config import (
     SERVICE_ENVIRONMENT,
+    SERVICE_OPTIONS,
     ServiceSettings,
     Settings,
     load_service_settings,
@@ -40,14 +41,19 @@ from handwritten_docs.storage import file_hash, read_json, write_json
 
 DI_ENDPOINT = "https://di.example.invalid/"
 OPENAI_ENDPOINT = "https://openai.example.invalid/"
-SERVICE = ServiceSettings(
-    tenant_id="synthetic-tenant",
-    di_endpoint=DI_ENDPOINT,
-    openai_endpoint=OPENAI_ENDPOINT,
-    vision_deployment="synthetic-deployment",
-)
+TARGETS = {
+    "tenant_id": "synthetic-tenant",
+    "di_endpoint": DI_ENDPOINT,
+    "openai_endpoint": OPENAI_ENDPOINT,
+    "vision_deployment": "synthetic-deployment",
+}
+# The default profile renders at the analysis dpi with no add-on.
+SERVICE = ServiceSettings(**TARGETS)
+HIGH_RESOLUTION = ServiceSettings(**TARGETS, recognition_profile="300dpi-ocrhighres")
 # The synthetic page renders upright at the default dpi: overview pixels per display point.
 SCALE = Settings().dpi / 72
+# A protected box as the vision fake reports it at the default dpi (10,15,20,25 in points).
+PROTECTED_PIXELS = {"x0": 20.0, "y0": 30.0, "x1": 40.0, "y1": 50.0}
 # Azure OpenAI strict structured outputs reject these keywords (Microsoft Learn,
 # "Structured outputs", JSON Schema support and limitations).
 UNSUPPORTED = {
@@ -79,7 +85,7 @@ class Fakes:
     The vision fake answers in overview pixels, as GPT-4.1 did in the first live smoke test.
     """
 
-    def __init__(self, demo_evidence: Path) -> None:
+    def __init__(self, demo_evidence: Path, scale: float = SCALE) -> None:
         page = read_json(demo_evidence, 20_000_000)["pages"][0]
         self.display_proposals = page["vision"]["proposals"]
         raw = page["di"]
@@ -92,8 +98,8 @@ class Fakes:
         self.di = SimpleNamespace(begin_analyze_document=AsyncMock(return_value=poller))
         parsed = VisionResponse(
             status="complete",
-            proposals=in_pixels(self.display_proposals, SCALE),
-            protected=[{"x0": 20.0, "y0": 30.0, "x1": 40.0, "y1": 50.0}],
+            proposals=in_pixels(self.display_proposals, scale),
+            protected=[{k: v * scale / SCALE for k, v in PROTECTED_PIXELS.items()}],
             protection_complete=False,
         )
         self.completion = SimpleNamespace(
@@ -213,6 +219,70 @@ def test_vision_boxes_in_overview_pixels_become_display_points(
     assert labels and all("overview pixel box" in label for label in labels)
 
 
+def test_the_default_profile_is_144_dpi_without_add_ons(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    assert (SERVICE.recognition_profile, SERVICE.render_dpi, SERVICE.di_features) == (
+        "144dpi",
+        144,
+        (),
+    )
+    evidence = run(source, tmp_path / "recognized", fakes)
+    assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == []
+    assert evidence["provenance"]["recognition"] == {
+        "profile": "144dpi",
+        "render_dpi": 144,
+        "di_features": [],
+    }
+
+
+def test_high_resolution_profile_reaches_the_services(tmp_path: Path) -> None:
+    source, evidence_path = generate(tmp_path / "input")
+    # The image is 1250 x 1667 pixels, so its vertical scale differs from 300/72 by rounding;
+    # the fake answers at 300/72 and the boxes come back within that rounding.
+    fakes = Fakes(evidence_path, scale=HIGH_RESOLUTION.render_dpi / 72)
+    evidence = run(source, tmp_path / "recognized", fakes, service=HIGH_RESOLUTION)
+    assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == ["ocrHighResolution"]
+    assert evidence["provenance"]["recognition"] == {
+        "profile": "300dpi-ocrhighres",
+        "render_dpi": 300,
+        "di_features": ["ocrHighResolution"],
+    }
+    context = fakes.parse.call_args.kwargs["messages"][1]["content"][0]["text"]
+    assert "'image_width': 1250" in context and "'image_height': 1667" in context
+    vision = evidence["pages"][0]["vision"]
+    expected = [p["box"] for p in fakes.display_proposals]
+    boxes = [p["box"] for p in vision["proposals"]]
+    assert all(
+        box == pytest.approx(want, rel=1e-3) for box, want in zip(boxes, expected, strict=True)
+    )
+    assert vision["protected"] == [
+        pytest.approx({"x0": 10, "y0": 15, "x1": 20, "y1": 25}, rel=1e-3)
+    ]
+    # The analysis raster keeps its own dpi; DI coordinates scale by page size.
+    analysis = analyze(source, tmp_path / "recognized" / "evidence.json", tmp_path / "run", "1",
+                       Settings())  # fmt: skip
+    assert analysis.pages[0].annotations
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        HIGH_RESOLUTION,
+        SERVICE.model_copy(update={"render_dpi": 300}),
+        SERVICE.model_copy(update={"di_features": ("ocrHighResolution",)}),
+    ],
+)
+def test_changed_recognition_inputs_never_reuse_a_result(
+    demo: tuple, tmp_path: Path, other: ServiceSettings
+) -> None:
+    source, fakes = demo
+    output = tmp_path / "recognized"
+    run(source, output, fakes)
+    with pytest.raises(ValueError, match="another request"):
+        run(source, output, fakes, service=other)
+    assert fakes.di.begin_analyze_document.call_count == 1
+
+
 def test_completed_pages_are_reused_without_service_calls(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     output = tmp_path / "recognized"
@@ -324,7 +394,24 @@ def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPa
     )
     for name, value in values.items():
         monkeypatch.setenv(name, value)
-    assert load_service_settings().openai_endpoint == OPENAI_ENDPOINT
+    for name in SERVICE_OPTIONS.values():
+        monkeypatch.delenv(name, raising=False)
+    loaded = load_service_settings()
+    assert loaded.openai_endpoint == OPENAI_ENDPOINT
+    assert (loaded.recognition_profile, loaded.render_dpi, loaded.di_features) == (
+        "144dpi",
+        144,
+        (),
+    )
+    variable = SERVICE_OPTIONS["recognition_profile"]
+    monkeypatch.setenv(variable, " 300dpi-ocrhighres ")
+    loaded = load_service_settings()
+    assert (loaded.render_dpi, loaded.di_features) == (300, ("ocrHighResolution",))
+    monkeypatch.setenv(variable, "")
+    assert load_service_settings().recognition_profile == "144dpi"
+    monkeypatch.setenv(variable, "600dpi")
+    with pytest.raises(ValueError, match="144dpi, 300dpi-ocrhighres"):
+        load_service_settings()
 
 
 def test_main_writes_evidence_and_logs_failures_without_details(

@@ -5,7 +5,17 @@ from pathlib import Path
 
 from .config import Settings
 from .extraction import attach_structure, parse_di, reconcile
-from .models import Analysis, Box, Decision, PageAnalysis, Review, VisionResult
+from .ink import unrecognized_ink
+from .models import (
+    Analysis,
+    Annotation,
+    Box,
+    Decision,
+    Geometry,
+    PageAnalysis,
+    Review,
+    VisionResult,
+)
 from .pdf import geometry, open_pdf, render
 from .safety import font, mask_region
 from .storage import digest, file_hash, read_json, select_pages, write_json
@@ -16,6 +26,26 @@ def runtime_identity() -> dict[str, str]:
         name: version(name)
         for name in ("pypdfium2", "pypdf", "reportlab", "Pillow", "numpy", "pydantic")
     } | {"pipeline": "0.1.0"}
+
+
+INK_REASON = "ink not recognized by Document Intelligence"
+
+
+def ink_annotation(geom: Geometry, box: Box) -> Annotation:
+    """A pointer for the reviewer: no text, never grounded, never eligible on its own."""
+    polygon = [box.x0, box.y0, box.x1, box.y0, box.x1, box.y1, box.x0, box.y1]
+    return Annotation(
+        id=digest([geom.page, "unrecognized-ink", polygon])[:24],
+        page=geom.page,
+        box=box,
+        polygon=polygon,
+        word_indexes=[],
+        ocr_text="",
+        text="",
+        kind="unknown",
+        grounded=False,
+        reasons=[INK_REASON],
+    )
 
 
 def protect_output(source: Path, output: Path) -> None:
@@ -46,7 +76,7 @@ def analyze(
     if set(mapped) != set(selected) or len(mapped) != len(evidence["pages"]):
         raise ValueError("duplicate or mismatched evidence source pages")
     config_hash = digest([settings, font(settings)[1], runtime_identity()])
-    key = digest([source_hash, digest(evidence), config_hash, selected, "pipeline-v1"])
+    key = digest([source_hash, digest(evidence), config_hash, selected, "pipeline-v2"])
     cache = output / "cache" / f"{key}.json"
     if cache.exists():
         stored = read_json(cache, settings.max_json_bytes)
@@ -101,6 +131,9 @@ def analyze(
             if not Box(x0=0, y0=0, x1=geom.width, y1=geom.height).contains(b):
                 raise ValueError("protected region outside page")
         image = render(source, geom, settings)
+        exclude = protected + [proposal.box for proposal in vision.proposals]
+        for spot in unrecognized_ink(image, geom, words, exclude, settings):
+            annotations.append(ink_annotation(geom, spot))
         raster_path.parent.mkdir(parents=True, exist_ok=True)
         image.save(raster_path)
         result_pages.append(
