@@ -5,10 +5,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from azure.core.exceptions import ServiceRequestError
+from openai import RateLimitError
 
-from handwritten_docs.services import Authorization, DocumentIntelligence, FoundryVision
+from handwritten_docs.services import (
+    Authorization,
+    DocumentIntelligence,
+    FoundryVision,
+    UnitResponse,
+)
 
 
 def grant() -> Authorization:
@@ -61,19 +68,102 @@ def test_ambiguous_di_post_never_silently_submitted_twice(tmp_path: Path) -> Non
     assert client.begin_analyze_document.call_count == 1
 
 
+def vision(parse: AsyncMock, sleep: AsyncMock | None = None, retries: int = 2) -> FoundryVision:
+    client = SimpleNamespace(
+        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
+    )
+    return FoundryVision(
+        client,
+        grant(),
+        "https://example.invalid",
+        "a" * 64,
+        1,
+        "synthetic-deployment",
+        max_output_tokens=400,
+        rate_limit_retries=retries,
+        rate_limit_max_wait=60,
+        sleep=sleep or AsyncMock(),
+    )
+
+
+def answer(**changes: object) -> SimpleNamespace:
+    values = {
+        "unit_id": "L001",
+        "status": "complete",
+        "empty": False,
+        "text": "Check clearance",
+        "kind": "text",
+        "uncertainty": [],
+        "alternatives": [],
+    } | changes
+    message = SimpleNamespace(refusal=None, parsed=UnitResponse(**values))
+    return SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=message)],
+        model="synthetic-model",
+        usage=SimpleNamespace(model_dump=lambda: {"prompt_tokens": 7, "completion_tokens": 3}),
+    )
+
+
+def rate_limited(headers: dict[str, str]) -> RateLimitError:
+    request = httpx.Request("POST", "https://example.invalid/")
+    response = httpx.Response(429, headers=headers, request=request)
+    return RateLimitError("synthetic", response=response, body=None)
+
+
+def test_vision_reads_one_unit_with_a_bounded_answer() -> None:
+    parse = AsyncMock(return_value=answer())
+    reading = asyncio.run(vision(parse).read("L001", b"band"))
+    assert (reading.text, reading.empty, reading.model) == (
+        "Check clearance",
+        False,
+        "synthetic-model",
+    )
+    payload = parse.call_args.kwargs
+    assert payload["messages"][1]["content"][0]["text"] == "unit_id: L001"
+    assert payload["messages"][1]["content"][1]["image_url"]["detail"] == "high"
+    assert payload["response_format"] is UnitResponse
+    assert payload["temperature"] == 0 and payload["max_tokens"] == 400
+
+
+def test_an_empty_answer_counts_as_read() -> None:
+    parse = AsyncMock(return_value=answer(empty=True, text=""))
+    assert asyncio.run(vision(parse).read("L001", b"band")).empty is True
+
+
+@pytest.mark.parametrize(
+    "changes,message",
+    [
+        ({"unit_id": "L002"}, "another unit"),
+        ({"empty": True}, "inconsistent"),
+        ({"text": " "}, "inconsistent"),
+        ({"status": "refused"}, "no complete"),
+    ],
+)
+def test_a_wrong_or_inconsistent_answer_is_rejected(changes: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        asyncio.run(vision(AsyncMock(return_value=answer(**changes))).read("L001", b"band"))
+
+
 @pytest.mark.parametrize("reason,refusal", [("length", None), ("stop", "refused")])
 def test_vision_refusal_and_truncation_are_errors(reason: str, refusal: str | None) -> None:
     message = SimpleNamespace(refusal=refusal, parsed=None)
     completion = SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason, message=message)])
-    parse = AsyncMock(return_value=completion)
-    client = SimpleNamespace(
-        beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
-    )
-    adapter = FoundryVision(
-        client, grant(), "https://example.invalid", "a" * 64, 1, "synthetic-deployment"
-    )
     with pytest.raises(ValueError, match="refused or truncated"):
-        asyncio.run(adapter.recognize(b"synthetic", [("crop", b"crop")], {"units": "points"}))
-    payload = parse.call_args.kwargs
-    assert payload["messages"][1]["content"][2]["image_url"]["detail"] == "high"
-    assert payload["temperature"] == 0
+        asyncio.run(vision(AsyncMock(return_value=completion)).read("L001", b"band"))
+
+
+def test_a_rate_limited_request_waits_as_asked_then_is_sent_again() -> None:
+    sleep = AsyncMock()
+    parse = AsyncMock(side_effect=[rate_limited({"retry-after-ms": "1500"}), answer()])
+    assert asyncio.run(vision(parse, sleep).read("L001", b"band")).text == "Check clearance"
+    assert parse.call_count == 2
+    sleep.assert_awaited_once_with(1.5)
+
+
+def test_rate_limit_retries_are_bounded() -> None:
+    sleep = AsyncMock()
+    parse = AsyncMock(side_effect=rate_limited({}))
+    with pytest.raises(RateLimitError):
+        asyncio.run(vision(parse, sleep, retries=2).read("L001", b"band"))
+    assert parse.call_count == 3
+    assert [c.args[0] for c in sleep.await_args_list] == [2.0, 4.0]

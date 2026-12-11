@@ -129,15 +129,26 @@ def reconcile(
     for proposal in vision.proposals:
         if not bounds.contains(proposal.box):
             raise ValueError("vision proposal outside rendered page")
-        indexes = [i for i, w in enumerate(words) if proposal.box.overlaps(w.box)]
-        grounded = bool(indexes) and all(
-            words[i].handwritten and proposal.box.contains(words[i].box) for i in indexes
-        )
+        # Bound by index, never by box overlap: line boxes overlap neighbouring lines' words.
+        indexes = proposal.word_indexes
+        if (
+            len(set(indexes)) != len(indexes)
+            or any(i < 0 or i >= len(words) or not words[i].handwritten for i in indexes)
+            or covered & set(indexes)
+        ):
+            raise ValueError("vision proposal word indexes invalid or claimed twice")
+        if proposal.empty and not indexes:
+            # No handwriting seen where DI read nothing: the missed-ink item stays as it is.
+            continue
+        grounded = bool(indexes)
         ocr = " ".join(words[i].text for i in indexes)
         reasons = list(proposal.uncertainty)
         if not grounded:
-            reasons.append("vision geometry not grounded in handwriting words")
-        if normalized(ocr) != normalized(proposal.text):
+            reasons.append("vision reading of ink Document Intelligence did not recognize")
+        if proposal.empty:
+            # Keep DI's reading as the text: an empty reading must never erase the line.
+            reasons.append("vision saw no handwriting where Document Intelligence read text")
+        elif normalized(ocr) != normalized(proposal.text):
             reasons.append("DI/vision transcription disagreement")
         if any(words[i].confidence < settings.ocr_threshold for i in indexes):
             reasons.append("weak OCR evidence")
@@ -154,7 +165,7 @@ def reconcile(
                 polygon=polygon,
                 word_indexes=indexes,
                 ocr_text=ocr,
-                text=proposal.text,
+                text=ocr if proposal.empty else proposal.text,
                 kind=proposal.kind,
                 grounded=grounded,
                 reasons=reasons,

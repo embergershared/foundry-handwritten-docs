@@ -10,6 +10,12 @@ from .config import Settings
 from .models import Box, Geometry, Word
 
 
+def centred_in(box: Box, region: Box) -> bool:
+    """The same spot found at another dpi differs by a pixel or two: compare by its centre."""
+    x, y = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    return region.x0 <= x <= region.x1 and region.y0 <= y <= region.y1
+
+
 def unrecognized_ink(
     image: Image.Image,
     geom: Geometry,
@@ -20,7 +26,7 @@ def unrecognized_ink(
     """Connected ink outside every DI word box, as display-point boxes in reading order.
 
     A spot is only a pointer for the reviewer ("something is written here"); it never
-    carries a value. Spots inside `exclude` (vision proposals, protected regions) are
+    carries a value. Spots centred in `exclude` (vision readings, protected regions) are
     already review items and are skipped. Very wide or tall shapes (rules, borders,
     drawings) and specks below the minimum size are ignored.
     """
@@ -72,7 +78,7 @@ def unrecognized_ink(
             or w < settings.ink_spot_min_width_points
             or h > settings.ink_spot_max_height_points
             or w > geom.width * settings.ink_spot_max_width_fraction
-            or any(region.contains(box) for region in exclude)
+            or any(centred_in(box, region) for region in exclude)
         ):
             continue
         spots.append(box)

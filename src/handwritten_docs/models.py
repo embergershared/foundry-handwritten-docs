@@ -189,12 +189,26 @@ class Review(Record):
 
 
 class Proposal(Record):
+    """One vision reading of one unit, bound to the DI words it covers by index.
+
+    `word_indexes` is empty for ink DI did not read. `empty` means the model saw no
+    handwriting in the unit; its `text` is then empty and never becomes a replacement.
+    """
+
     id: str
     box: Box
     text: str = Field(max_length=4000)
     kind: Literal["text", "number", "unit", "date", "formula", "signature", "drawing", "unknown"]
     uncertainty: list[str]
     alternatives: list[str] = Field(default_factory=list)
+    word_indexes: list[int]
+    empty: StrictBool = False
+
+    @model_validator(mode="after")
+    def consistent(self) -> "Proposal":
+        if self.empty == bool(self.text.strip()):
+            raise ValueError("an empty reading has no text, and a reading with text is not empty")
+        return self
 
 
 class VisionResult(Record):

@@ -35,7 +35,7 @@ class Settings(BaseModel):
     style_threshold: float = Field(default=0.99, ge=0, le=1)
     calibration_id: str | None = None
     algorithm: str = "uniform-mask-v1"
-    prompt_version: str = "literal-v2"
+    prompt_version: str = "literal-v3"
     di_api_version: str = "2024-11-30"
     font_path: Path | None = None
     font_license_path: Path | None = None
@@ -67,8 +67,21 @@ class ServiceSettings(BaseModel):
     openai_endpoint: str = Field(min_length=1)
     vision_deployment: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
     openai_api_version: str = "2024-10-21"
-    max_crops_per_page: int = Field(default=40, ge=0, le=200)
-    crop_margin_points: float = Field(default=12, ge=0, le=72)
+    # The vision pass reads every handwriting unit (a DI line, or ink DI did not read) in its
+    # own request: a full-width row band, `band_margin_points` above and below the unit, with
+    # the unit marked by a red rectangle `target_padding_points` outside its ink.
+    max_units_per_page: int = Field(default=150, ge=0, le=500)
+    band_margin_points: float = Field(default=12, ge=0, le=72)
+    target_padding_points: float = Field(default=2, ge=0, le=12)
+    target_line_points: float = Field(default=1, gt=0, le=4)
+    # Pacing for the deployment's limits (50 capacity units: 50 requests and 50,000 tokens a
+    # minute). Azure counts `max_tokens` in each request's token estimate, and one request is
+    # about 1,500 estimated tokens, so tokens bind first: 30 a minute stays under both.
+    vision_requests_per_minute: int = Field(default=30, ge=1, le=10_000)
+    vision_max_output_tokens: int = Field(default=400, ge=50, le=4000)
+    # A 429 was not processed, so resending it is safe; bounded, and logged on every wait.
+    vision_rate_limit_retries: int = Field(default=4, ge=0, le=10)
+    vision_rate_limit_max_wait_seconds: float = Field(default=60, gt=0, le=600)
     # Filled from the profile. Separate from the analysis `Settings.dpi`, which drives export
     # masks; DI coordinates are scaled by page size, so the two may differ.
     recognition_profile: str = DEFAULT_RECOGNITION_PROFILE

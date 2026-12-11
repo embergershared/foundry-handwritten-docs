@@ -137,6 +137,11 @@ All work goes through it: features, fixes, optimizations, docs, refactors, and c
   explanations go in `docs/`, one page per topic, linked from it.
 - **Microsoft and Azure docs:** look them up with the Microsoft Learn MCP tools first; say so
   when falling back to another source.
+- **Grouped requests (always):** when an API, SDK or database accepts several entities in one
+  request (ids, records, pages, keys), use that grouped request; never loop a single-entity
+  call over a list when a grouped form exists. Chunk only to the documented limit. A
+  per-entity call needs a reason, written in a comment next to it with the documentation
+  link; reviews flag an unexplained per-entity loop as a bug.
 
 ## Testing and verification
 
@@ -223,8 +228,15 @@ variables in `config.py`, never resends an ambiguous paid request, and writes ev
 `local_review` unattested. Keep `cli.py` free of any import of `services`, `recognize`,
 `openai` or `azure.identity` (a test checks it). The vision response model must stay
 valid for strict structured outputs (no free-form dicts, length limits or defaults).
-The model answers boxes in overview-image pixels; the stage converts them to display points
-and never clamps them. Changing the prompt's meaning bumps `PROMPT_VERSION` and the
+**The vision pass is a required step:** every handwriting unit (`units.py`: each DI line
+holding handwriting, and each missed-ink spot) is read in its own request, and a page is
+finished only when every unit has an answer (EMPTY counts). Never add a setting that turns
+it off, and never describe it as optional. DI text is never sent to the model. A reading is
+bound to DI words by `word_indexes`, never by box overlap; boxes come from code, not the
+model. An EMPTY reading never replaces DI's text. The per-unit loop is a documented
+exception to the grouped-requests rule (comment in `recognize.py`); keep requests paced and
+a 429 retry bounded, and never resend a unit whose outcome is unknown.
+Changing the prompt's meaning bumps `PROMPT_VERSION` and the
 `prompt_version` setting together. The recognition render dpi and DI add-ons come from a
 named profile in `RECOGNITION_PROFILES` (`config.py`, chosen with
 `HANDWRITTEN_DOCS_RECOGNITION_PROFILE`), are part of the page cache key and recorded in the

@@ -79,16 +79,21 @@ def generate(output: Path, rotation: int = 0) -> tuple[Path, Path]:
         ("Crossing text", "text", Box(x0=45, y0=185, x1=225, y1=215)),
     ]
     words = []
+    lines = []
     proposals = []
     content = "Printed heading "
     heading_box = transformed(Box(x0=35, y0=30, x1=125, y1=42))
+    heading_span = {"offset": 0, "length": 15}
     words.append(
         {
             "content": "Printed heading",
             "polygon": polygon(heading_box),
             "confidence": 1.0,
-            "span": {"offset": 0, "length": 15},
+            "span": heading_span,
         }
+    )
+    lines.append(
+        {"content": "Printed heading", "polygon": polygon(heading_box), "spans": [heading_span]}
     )
     styles = []
     for index, (text, kind, box) in enumerate(candidates):
@@ -104,6 +109,7 @@ def generate(output: Path, rotation: int = 0) -> tuple[Path, Path]:
                 "span": span,
             }
         )
+        lines.append({"content": text, "polygon": polygon(bounds), "spans": [span]})
         styles.append({"isHandwritten": True, "confidence": 0.999, "spans": [span]})
         proposals.append(
             {
@@ -113,6 +119,8 @@ def generate(output: Path, rotation: int = 0) -> tuple[Path, Path]:
                 "kind": kind,
                 "uncertainty": [],
                 "alternatives": [],
+                "word_indexes": [index + 1],
+                "empty": False,
             }
         )
     evidence = {
@@ -140,6 +148,7 @@ def generate(output: Path, rotation: int = 0) -> tuple[Path, Path]:
                             "height": geom.height,
                             "unit": "pixel",
                             "words": words,
+                            "lines": lines,
                         }
                     ],
                     "tables": [],
