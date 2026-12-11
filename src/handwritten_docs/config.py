@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -58,6 +59,10 @@ class ServiceSettings(BaseModel):
     openai_api_version: str = "2024-10-21"
     max_crops_per_page: int = Field(default=40, ge=0, le=200)
     crop_margin_points: float = Field(default=12, ge=0, le=72)
+    # The page image sent to DI and vision. Separate from the analysis `Settings.dpi`, which
+    # drives export masks; DI coordinates are scaled by page size, so the two may differ.
+    render_dpi: int = Field(default=144, ge=72, le=300)
+    di_features: tuple[Literal["ocrHighResolution", "formulas"], ...] = ()
 
 
 # The azd environment exposes these names as provisioning outputs.
@@ -66,6 +71,11 @@ SERVICE_ENVIRONMENT = {
     "di_endpoint": "AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT",
     "openai_endpoint": "AZURE_OPENAI_ENDPOINT",
     "vision_deployment": "AZURE_VISION_DEPLOYMENT",
+}
+# Optional recognition tuning; unset keeps the ServiceSettings defaults.
+SERVICE_OPTIONS = {
+    "render_dpi": "HANDWRITTEN_DOCS_RENDER_DPI",
+    "di_features": "HANDWRITTEN_DOCS_DI_FEATURES",
 }
 
 
@@ -76,6 +86,9 @@ def load_service_settings() -> ServiceSettings:
     ]
     if missing:
         raise ValueError("missing live recognition settings: " + ", ".join(missing))
-    return ServiceSettings(
-        **{key: os.environ[name].strip() for key, name in SERVICE_ENVIRONMENT.items()}
-    )
+    values: dict = {key: os.environ[name].strip() for key, name in SERVICE_ENVIRONMENT.items()}
+    if dpi := os.environ.get(SERVICE_OPTIONS["render_dpi"], "").strip():
+        values["render_dpi"] = dpi
+    if (features := os.environ.get(SERVICE_OPTIONS["di_features"])) is not None:
+        values["di_features"] = tuple(f.strip() for f in features.split(",") if f.strip())
+    return ServiceSettings(**values)

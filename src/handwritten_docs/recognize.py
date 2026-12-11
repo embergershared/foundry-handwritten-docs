@@ -204,7 +204,9 @@ async def recognize_page(
 ) -> dict[str, Any]:
     """One page: reuse a completed result, else DI layout then vision, saved before returning."""
     geom = geometry(reader, number)
-    image = render(source, geom, settings)
+    # The recognition image may be finer than the analysis raster; DI and vision coordinates
+    # are scaled by page size, so the analysis stage is unaffected.
+    image = render(source, geom, settings.model_copy(update={"dpi": service.render_dpi}))
     try:
         page_png = png_bytes(image)
         key = digest(
@@ -214,6 +216,8 @@ async def recognize_page(
                 hashlib.sha256(page_png).hexdigest(),
                 settings.di_api_version,
                 DI_MODEL,
+                service.render_dpi,
+                sorted(service.di_features),
                 digest(PROMPT),
                 PROMPT_VERSION,
                 service.vision_deployment,
@@ -240,7 +244,12 @@ async def recognize_page(
         di_client, openai_client = clients
         started = time.monotonic()
         raw = await DocumentIntelligence(
-            di_client, grants.document_intelligence, service.di_endpoint, source_sha256, number
+            di_client,
+            grants.document_intelligence,
+            service.di_endpoint,
+            source_sha256,
+            number,
+            service.di_features,
         ).recognize(page_png, work / f"page-{number}-di-operation.json")
         words = parse_di(raw, geom)
         regions = crop_regions(words, geom, service.crop_margin_points, service.max_crops_per_page)

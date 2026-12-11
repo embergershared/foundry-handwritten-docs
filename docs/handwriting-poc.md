@@ -208,7 +208,12 @@ source or page fails before anything is billed. Having a sample is not consent.
 Settings come only from the environment, read once in `config.py`: `AZURE_TENANT_ID`,
 `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
 `AZURE_VISION_DEPLOYMENT`, which are the azd environment's provisioning outputs. Sign-in is
-the Azure CLI's, pinned to that tenant; keys are never used. Before each run, turn the
+the Azure CLI's, pinned to that tenant; keys are never used. Two optional variables tune
+what DI and the vision model see: `HANDWRITTEN_DOCS_RENDER_DPI` (72 to 300, default 144),
+the resolution of the page image sent to both services, and `HANDWRITTEN_DOCS_DI_FEATURES`,
+a comma-separated list of DI add-ons (`ocrHighResolution`, `formulas`; default none). The
+analysis raster keeps its own `dpi`: DI and vision coordinates are scaled by page size, so
+the two may differ. The defaults change only on measured evidence. Before each run, turn the
 corporate VPN and the Global Secure Access client off, confirm the egress IPv4 still matches the allowlist and make a read-only
 model listing call (see [handwriting-azure.md](handwriting-azure.md)).
 
@@ -239,8 +244,8 @@ limit stop the page before the paid vision call. DI's text is not sent to the mo
 the two transcriptions stay independent.
 
 Each completed page is saved under `<output>\recognition\` and reused on a rerun without
-any service call; a different page image, prompt, deployment or API version needs a new
-output directory. A vision request whose outcome is unknown (connection lost, timeout,
+any service call; a different page image, render dpi, DI add-ons, prompt, deployment or API
+version needs a new output directory. A vision request whose outcome is unknown (connection lost, timeout,
 cancellation) leaves a submission marker: the next run stops instead of sending the page
 again. Check the service usage first, then delete the marker deliberately. `evidence.json`
 records page counts, token totals and seconds per page, but no endpoint or tenant ID.
