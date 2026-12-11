@@ -49,6 +49,14 @@ For a literal transcription inspected against its source crop, set `state` to
 `true` only after independently checking that the removable ink is isolated text and
 the area contains no unmarked protected content. `rejected` preserves the region.
 
+`analyze` also flags ink that no DI word covers, as an item with the reason "ink not
+recognized by Document Intelligence" and **no text**: a pointer telling the reviewer that
+something is written there (a table cell DI left empty, a letter merged away). It is
+detected locally on the page image, never filled in, and stays pending until a person
+reads it. Ink inside a vision proposal or a protected box is already a review item and is
+not flagged again; specks, rules and borders are ignored by size. The size limits are
+`ink_spot_*` settings, in display points, so they hold at any render dpi.
+
 If you edit `text`, refresh the content-bound digest first:
 
 **PowerShell (workstation), repository root:**

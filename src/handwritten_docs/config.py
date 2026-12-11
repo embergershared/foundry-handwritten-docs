@@ -22,6 +22,14 @@ class Settings(BaseModel):
     margin_pixels: int = Field(default=3, ge=2, le=20)
     min_font_points: float = Field(default=7, ge=6, le=24)
     max_font_points: float = Field(default=16, ge=7, le=72)
+    # Missed-ink detection: ink no DI word covers becomes a review item, never a value.
+    # Sizes in display points so they hold at any render dpi.
+    ink_spot_min_height_points: float = Field(default=6, gt=0, le=72)
+    ink_spot_min_width_points: float = Field(default=3, gt=0, le=72)
+    ink_spot_max_height_points: float = Field(default=40, gt=0, le=200)
+    ink_spot_max_width_fraction: float = Field(default=0.3, gt=0, le=1)
+    ink_spot_word_padding_points: float = Field(default=1.5, ge=0, le=12)
+    ink_spot_link_points: float = Field(default=1, gt=0, le=6)
     ocr_threshold: float = Field(default=0.99, ge=0, le=1)
     style_threshold: float = Field(default=0.99, ge=0, le=1)
     calibration_id: str | None = None
