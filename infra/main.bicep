@@ -114,8 +114,9 @@ param aiAllowedClientIpv4 string = ''
 param visionDeploymentName string = 'handwriting-vision'
 param visionModel string = 'gpt-4.1'
 param visionModelVersion string = '2025-04-14'
+@description('Regional Standard capacity units (1,000 tokens per minute each). One real page can need about 10,000 image tokens in a single request.')
 @minValue(1)
-param visionCapacity int = 10
+param visionCapacity int = 50
 
 @description('VNet address space. Default subnet parameters are derived from this /22.')
 param vnetAddressPrefix string = '10.42.0.0/22'

@@ -17,7 +17,7 @@ defaults to one resource group and monitoring only. Explicit `aiFoundry` and
 | Resource | Configuration |
 |---|---|
 | Foundry | AIServices S0, project, system identities, disabled key authentication |
-| Vision deployment | GPT-4.1 `2025-04-14`, regional Standard, 10 capacity units / 10,000 TPM |
+| Vision deployment | GPT-4.1 `2025-04-14`, regional Standard, 50 capacity units / 50,000 TPM |
 | Document Intelligence | Single-service FormRecognizer S0, custom subdomain, Entra-only |
 | Operator RBAC | Account-scoped OpenAI User, project-scoped Azure AI User, DI-scoped Cognitive Services User |
 | Diagnostics | `AllMetrics` only to this environment's existing Log Analytics workspace |
@@ -40,8 +40,11 @@ mismatch must fail closed, not trigger an unrestricted fallback.
 
 A corporate VPN can route the workstation through several rotating public IPs, so the
 single allowed IPv4 stops matching and every call returns HTTP 403 `Access denied due to
-Virtual Network/Firewall rules`. Work with the VPN off, check the egress IPv4 still
-matches the allowlist, and run a read-only model listing before any live call. Do not
+Virtual Network/Firewall rules`. The Global Secure Access client does the same even with no
+VPN connected: its forwarding profile captures `openai.azure.com` and
+`cognitiveservices.azure.com`, while ordinary sites (and so a "what is my IP" check) still
+go out directly. Work with both off, check the egress IPv4 still matches the allowlist, and
+run a read-only model listing before any live call. Do not
 answer a 403 by adding VPN egress ranges or opening the firewall.
 
 The existing core Azure Monitor endpoints stay public and Entra-authenticated; they
@@ -75,8 +78,14 @@ azd env set AZURE_OPERATOR_PRINCIPAL_IDS $operatorId
 azd env set AZURE_VISION_DEPLOYMENT handwriting-vision
 azd env set AZURE_VISION_MODEL gpt-4.1
 azd env set AZURE_VISION_MODEL_VERSION 2025-04-14
-azd env set AZURE_VISION_CAPACITY 10
+azd env set AZURE_VISION_CAPACITY 50
 ```
+
+Capacity is a rate limit (1,000 tokens per minute per unit), not a reservation: the price
+per token is the same at any capacity. A single real page can need about 10,000 image tokens
+in one request (the page overview plus a few large handwriting crops at high detail), so
+capacity 10 rejects it with HTTP 429 every time; 50 leaves room for one dense page and its
+answer.
 
 The existing preprovision hook encodes feature overrides and seeds naming/tags.
 AI operators must be explicit, including in core; do not silently discover or grant
