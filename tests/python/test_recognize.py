@@ -41,13 +41,16 @@ from handwritten_docs.storage import file_hash, read_json, write_json
 
 DI_ENDPOINT = "https://di.example.invalid/"
 OPENAI_ENDPOINT = "https://openai.example.invalid/"
-SERVICE = ServiceSettings(
+DEFAULT_SERVICE = ServiceSettings(
     tenant_id="synthetic-tenant",
     di_endpoint=DI_ENDPOINT,
     openai_endpoint=OPENAI_ENDPOINT,
     vision_deployment="synthetic-deployment",
 )
-# The synthetic page renders upright at the default dpi: overview pixels per display point.
+# Most tests render at the analysis dpi with no add-on, so the fakes' boxes line up exactly;
+# the default render dpi and add-ons have their own test.
+SERVICE = DEFAULT_SERVICE.model_copy(update={"render_dpi": Settings().dpi, "di_features": ()})
+# The synthetic page renders upright at the analysis dpi: overview pixels per display point.
 SCALE = Settings().dpi / 72
 # A protected box as the vision fake reports it at the default dpi (10,15,20,25 in points).
 PROTECTED_PIXELS = {"x0": 20.0, "y0": 30.0, "x1": 40.0, "y1": 50.0}
@@ -216,16 +219,16 @@ def test_vision_boxes_in_overview_pixels_become_display_points(
     assert labels and all("overview pixel box" in label for label in labels)
 
 
-def test_render_dpi_and_di_features_reach_the_services(tmp_path: Path) -> None:
+def test_default_render_dpi_and_di_features_reach_the_services(tmp_path: Path) -> None:
     source, evidence_path = generate(tmp_path / "input")
-    fine = 300
+    assert (DEFAULT_SERVICE.render_dpi, DEFAULT_SERVICE.di_features) == (
+        300,
+        ("ocrHighResolution",),
+    )
     # The image is 1250 x 1667 pixels, so its vertical scale differs from 300/72 by rounding;
     # the fake answers at 300/72 and the boxes come back within that rounding.
-    fakes = Fakes(evidence_path, scale=fine / 72)
-    service = SERVICE.model_copy(
-        update={"render_dpi": fine, "di_features": ("ocrHighResolution",)}
-    )
-    evidence = run(source, tmp_path / "recognized", fakes, service=service)
+    fakes = Fakes(evidence_path, scale=DEFAULT_SERVICE.render_dpi / 72)
+    evidence = run(source, tmp_path / "recognized", fakes, service=DEFAULT_SERVICE)
     assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == ["ocrHighResolution"]
     context = fakes.parse.call_args.kwargs["messages"][1]["content"][0]["text"]
     assert "'image_width': 1250" in context and "'image_height': 1667" in context
@@ -371,11 +374,14 @@ def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPa
         monkeypatch.delenv(name, raising=False)
     loaded = load_service_settings()
     assert loaded.openai_endpoint == OPENAI_ENDPOINT
-    assert (loaded.render_dpi, loaded.di_features) == (144, ())
-    monkeypatch.setenv(SERVICE_OPTIONS["render_dpi"], "300")
-    monkeypatch.setenv(SERVICE_OPTIONS["di_features"], " ocrHighResolution , ")
-    loaded = load_service_settings()
     assert (loaded.render_dpi, loaded.di_features) == (300, ("ocrHighResolution",))
+    monkeypatch.setenv(SERVICE_OPTIONS["render_dpi"], "144")
+    monkeypatch.setenv(SERVICE_OPTIONS["di_features"], "")
+    loaded = load_service_settings()
+    assert (loaded.render_dpi, loaded.di_features) == (144, ())  # an empty list turns add-ons off
+    monkeypatch.setenv(SERVICE_OPTIONS["di_features"], " ocrHighResolution , formulas")
+    loaded = load_service_settings()
+    assert loaded.di_features == ("ocrHighResolution", "formulas")
     monkeypatch.setenv(SERVICE_OPTIONS["di_features"], "keyValuePairs")
     with pytest.raises(ValueError):
         load_service_settings()

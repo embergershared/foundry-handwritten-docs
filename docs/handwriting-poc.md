@@ -209,11 +209,13 @@ Settings come only from the environment, read once in `config.py`: `AZURE_TENANT
 `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
 `AZURE_VISION_DEPLOYMENT`, which are the azd environment's provisioning outputs. Sign-in is
 the Azure CLI's, pinned to that tenant; keys are never used. Two optional variables tune
-what DI and the vision model see: `HANDWRITTEN_DOCS_RENDER_DPI` (72 to 300, default 144),
+what DI and the vision model see: `HANDWRITTEN_DOCS_RENDER_DPI` (72 to 300, default 300),
 the resolution of the page image sent to both services, and `HANDWRITTEN_DOCS_DI_FEATURES`,
-a comma-separated list of DI add-ons (`ocrHighResolution`, `formulas`; default none). The
+a comma-separated list of DI add-ons (`ocrHighResolution`, `formulas`; default
+`ocrHighResolution`, a paid add-on; set it to an empty value for none). The
 analysis raster keeps its own `dpi`: DI and vision coordinates are scaled by page size, so
-the two may differ. The defaults change only on measured evidence. Before each run, turn the
+the two may differ. The defaults change only on measured evidence (see
+[Recognition inputs measured](#recognition-inputs-measured)). Before each run, turn the
 corporate VPN and the Global Secure Access client off, confirm the egress IPv4 still matches the allowlist and make a read-only
 model listing call (see [handwriting-azure.md](handwriting-azure.md)).
 
@@ -250,6 +252,30 @@ cancellation) leaves a submission marker: the next run stops instead of sending 
 again. Check the service usage first, then delete the marker deliberately. `evidence.json`
 records page counts, token totals and seconds per page, but no endpoint or tenant ID.
 Logs never contain endpoints, tenant IDs, file names or document text.
+
+#### Recognition inputs measured
+
+One dense scanned handwritten page (84 reference rows: 79 written, 5 blank) was recognized four times with the same prompt and deployment, and each run scored
+against the owner's corrected transcription. A row is exact when DI's words in its box
+match the reference exactly.
+
+| Render dpi, DI add-ons | Exact rows | Character accuracy | Text on blank rows | Single-letter cells read | Prompt tokens |
+|---|---|---|---|---|---|
+| 144, none | **65/79** | **97.1%** | 1/5 | 0/6 | 10,463 |
+| 200, none | 49/79 | 94.5% | 1/5 | 0/6 | 9,763 |
+| 300, none | 63/79 | 96.6% | 3/5 | 0/6 | 11,474 |
+| 300, `ocrHighResolution` (default) | 63/79 | 96.8% | **0/5** | **2/6** | 11,511 |
+
+- 200 dpi is clearly worse. 144 dpi and 300 dpi with `ocrHighResolution` differ by two
+  rows, each reading rows the other misses; neither is better everywhere.
+- The default is 300 dpi with `ocrHighResolution`, the owner's choice: it is the only one
+  that read any of the single-letter cells DI otherwise leaves empty, and the only one that
+  put no text on blank areas. It also gave the fewest table cells left empty where the page
+  has writing (4, against 7 at 144 dpi).
+- Eleven rows are wrong in both: four single-letter cells left empty and the same word-level
+  misreads. Changing the image does not fix them; the per-line vision pass (#27) is meant to.
+- The reference was pre-filled from the 144 dpi run, so where a misreading was not noticed it
+  favours that run. One page is a small sample: re-measure on more pages.
 
 Use existing authorized resources first and least-privilege DI/OpenAI data-plane roles.
 The opt-in azd composition in [handwriting-azure.md](handwriting-azure.md) prepares

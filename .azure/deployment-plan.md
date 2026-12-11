@@ -410,3 +410,12 @@ after deployment. A successful preview is not a deployment or recognition-qualit
     for the 172 handwritten words, and the 12 it placed on DI words all disagree with DI.
     On a dense real page the current prompt does not give a usable second transcription;
     that is a recognition-quality follow-up, not an infrastructure one.
+- 2026-12-11: recognition-input comparison (#26), the same page, approved by the owner for
+  three runs: 200 dpi, 300 dpi, and 300 dpi with the DI `ocrHighResolution` add-on. GSA and
+  VPN off, egress IPv4 matched, read-only listings answered on both endpoints first.
+  - All three completed (25.9 s, 36.7 s and 28.1 s for the page; 9,763, 11,474 and 11,511
+    prompt tokens), and `analyze` and `review-report` completed on each. Three DI pages, one
+    with the add-on, and three vision calls; not checked against billing.
+  - Scores against the owner's corrected transcription are in
+    [handwriting-poc.md](../docs/handwriting-poc.md#recognition-inputs-measured). The owner
+    chose 300 dpi with `ocrHighResolution` as the default.

@@ -230,7 +230,9 @@ and never clamps them. Changing the prompt's meaning bumps `PROMPT_VERSION` and 
 them apart from the analysis `Settings.dpi`, which drives export masks. Ink no DI word
 covers becomes a review item with no text (`ink.py`); it is never filled in.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as
-information, not as a constraint. Change recognition defaults only on measured evidence.
+information, not as a constraint. Change recognition defaults only on measured evidence;
+the current ones (300 dpi, `ocrHighResolution`) and their scores are in
+`docs/handwriting-poc.md` ("Recognition inputs measured").
 Keep real PDFs, crops, review JSON and outputs in ignored `local-data/` or `artifacts/`.
 Only synthetic fixtures may enter git or public CI artifacts. Automatic eligibility is
 disabled until a locally supplied calibration reference exists, and still requires local

@@ -61,8 +61,10 @@ class ServiceSettings(BaseModel):
     crop_margin_points: float = Field(default=12, ge=0, le=72)
     # The page image sent to DI and vision. Separate from the analysis `Settings.dpi`, which
     # drives export masks; DI coordinates are scaled by page size, so the two may differ.
-    render_dpi: int = Field(default=144, ge=72, le=300)
-    di_features: tuple[Literal["ocrHighResolution", "formulas"], ...] = ()
+    # 300 dpi with ocrHighResolution read the most of the short marks DI otherwise missed and
+    # put no text on blank areas in the first page measured (docs/handwriting-poc.md).
+    render_dpi: int = Field(default=300, ge=72, le=300)
+    di_features: tuple[Literal["ocrHighResolution", "formulas"], ...] = ("ocrHighResolution",)
 
 
 # The azd environment exposes these names as provisioning outputs.
