@@ -331,6 +331,35 @@ match the reference exactly.
 - The reference was pre-filled from the 144 dpi run, so where a misreading was not noticed it
   favours that run. One page is a small sample: re-measure on more pages.
 
+#### Vision pass measured
+
+The same page and reference, with the per-unit vision pass (`gpt-4.1-2025-04-14`). A row is
+exact when the vision readings centred in its box match the reference exactly; "agree" counts
+rows where DI and vision read the same, and how many of those are right.
+
+| Prompt, profile | Units | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Vision text on blank rows | Prompt tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| `literal-v2` single request, `144dpi` | 12 proposals | 0/79 | 0/79 | 65/79 | 6 (0) | 0/5 | 10,463 | 16 |
+| `literal-v3`, `144dpi` | 80 | 48/79 | 55/79 | 71/79 | 43 (42) | 3/5 | 79,040 | 169 |
+| `literal-v3`, `300dpi-ocrhighres` | 75 | 50/79 | 58/79 | 69/79 | 45 (44) | 3/5 | 86,850 | 161 |
+| `literal-v4`, `144dpi` | 82 | 53/79 | 58/79 | **72/79** | 47 (46) | 4/5 | 85,936 | 171 |
+| `literal-v4`, `300dpi-ocrhighres` | 82 | **57/79** | **64/79** | 70/79 | **51 (50)** | 3/5 | 99,876 | 173 |
+
+- Reading each unit on its own turns the vision model from no usable second reading into one
+  that is right on most rows, and fixes rows DI misreads; together, one of the two is right on
+  70 to 72 rows, against 63 to 65 for DI alone.
+- Agreement is a strong signal: when DI and vision agree they are right on all rows but one.
+  Disagreements go to the reviewer, as every reading does.
+- `literal-v4` (keep letter case, nothing from outside the box, every DI line read) gained 5
+  and 7 rows. At 300 dpi with `ocrHighResolution`, DI labels short marks printed; reading every
+  line recovered them.
+- Still open: the model still writes some capitals in mixed case (5 to 7 rows), still adds
+  text from just outside the box on a few rows, and reads text in 3 to 4 of the 5 blank rows
+  (margin spots near other writing). Single digits remain its weakest point. A stronger model
+  (#29) and the band's height are the next things to measure.
+- Each page takes about 3 minutes (paced to 30 requests a minute, no 429 seen) and about
+  86,000 to 100,000 prompt tokens, against about 10,500 for the single request.
+
 Use existing authorized resources first and least-privilege DI/OpenAI data-plane roles.
 The opt-in azd composition in [handwriting-azure.md](handwriting-azure.md) prepares
 Foundry with a pinned vision deployment and Document Intelligence. It has no AI private

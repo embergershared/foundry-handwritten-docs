@@ -420,3 +420,13 @@ after deployment. A successful preview is not a deployment or recognition-qualit
     [handwriting-poc.md](../docs/handwriting-poc.md#recognition-inputs-measured). The owner
     kept 144 dpi and 300 dpi with `ocrHighResolution` as two switchable profiles, 144 dpi by
     default.
+- 2026-12-12: per-unit vision pass (#27), the same page, approved by the owner: one run per
+  profile with prompt `literal-v3`, then one per profile with `literal-v4`. GSA and VPN off,
+  egress IPv4 matched, read-only listings answered on both endpoints before each pair.
+  - All four completed: 75 to 82 vision requests per page, 161 to 173 s, 79,040 to 99,876
+    prompt and about 2,800 to 3,000 completion tokens per page, paced to 30 requests a minute
+    with no 429. `analyze` and `review-report` completed on each. Four DI pages (two with the
+    add-on); not checked against billing.
+  - Scores are in
+    [handwriting-poc.md](../docs/handwriting-poc.md#vision-pass-measured). No firewall, role,
+    logging or capacity change.
