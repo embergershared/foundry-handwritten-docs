@@ -252,9 +252,7 @@ async def recognize_page(
         words = parse_di(raw, geom)
         units = line_units(raw, words) + spot_units(image, geom, words, settings)
         if len(units) > service.max_units_per_page:
-            raise ValueError(
-                "handwriting units exceed max_units_per_page; raise the limit to read this page"
-            )
+            raise ValueError("units exceed max_units_per_page; raise the limit to read this page")
         adapter = FoundryVision(
             openai_client,
             grants.vision,

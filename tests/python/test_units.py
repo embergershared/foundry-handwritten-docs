@@ -38,14 +38,14 @@ RAW = {
 }
 
 
-def test_line_units_bind_handwritten_words_once_in_reading_order() -> None:
+def test_line_units_bind_every_word_once_in_reading_order() -> None:
     units = line_units(RAW, WORDS)
     assert [(u.id, u.word_indexes) for u in units] == [
-        ("L001", [1, 2]),  # the printed label is context, not part of the reading
+        ("L001", [0, 1, 2]),  # a word DI labels printed is read too
         ("L002", [3]),
-        ("L003", [4]),  # a handwritten word in no DI line still gets read
+        ("L003", [4]),  # a word in no DI line still gets read
     ]
-    assert units[0].box == Box(x0=45, y0=9, x1=95, y1=22)
+    assert units[0].box == Box(x0=10, y0=9, x1=95, y1=22)
 
 
 def test_band_is_full_width_with_the_unit_marked_outside_its_ink() -> None:
@@ -86,13 +86,20 @@ def test_a_reading_is_bound_to_its_words_even_when_boxes_overlap_others() -> Non
     [
         [proposal("L001", [1, 1])],  # repeated
         [proposal("L001", [9])],  # out of range
-        [proposal("L001", [0])],  # a printed word
         [proposal("L001", [1, 2]), proposal("L002", [2], "Lee")],  # claimed twice
     ],
 )
 def test_invalid_or_shared_word_indexes_are_rejected(proposals: list[Proposal]) -> None:
     with pytest.raises(ValueError, match="word indexes"):
         reconcile(WORDS, result(*proposals), GEOM, Settings())
+
+
+def test_a_reading_of_printed_labelled_words_stays_review_only() -> None:
+    annotations = reconcile(WORDS, result(proposal("L001", [0, 1, 2], "Name: Ann Lee")),
+                            GEOM, Settings())  # fmt: skip
+    first = annotations[0]
+    assert first.word_indexes == [0, 1, 2] and first.grounded is False
+    assert "Document Intelligence labels this text printed" in first.reasons
 
 
 def test_an_empty_reading_has_no_text_and_text_is_never_empty() -> None:

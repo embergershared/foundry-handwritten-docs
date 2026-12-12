@@ -1,4 +1,4 @@
-"""Handwriting units for the vision pass: DI lines and ink DI did not read, bound by word index.
+"""Units for the vision pass: DI lines and ink DI did not read, bound to DI words by index.
 
 Each unit is read on its own, so its answer is tied to the DI words it covers by ID and index,
 never by box overlap: line boxes on a dense page overlap the words of neighbouring lines.
@@ -31,10 +31,12 @@ def union(boxes: list[Box]) -> Box:
 
 
 def line_units(raw: dict[str, Any], words: list[Word]) -> list[Unit]:
-    """One unit per DI line holding handwriting; a handwritten word in no line gets its own.
+    """One unit per DI line, whatever DI's handwriting label; a word in no line gets its own.
 
-    A word belongs to the first line whose spans contain it. Only handwritten words are bound:
-    printed words on the same line are context, not part of the reading.
+    A word belongs to the first line whose spans contain it. Every line is read: on a page
+    written by hand, DI labels short marks ("A", "40") as printed at higher resolutions, and a
+    pass over handwritten lines only would never read them. `reconcile` keeps a reading that
+    covers printed-labelled words review-only.
     """
     claimed: set[int] = set()
     groups: list[list[int]] = []
@@ -42,8 +44,7 @@ def line_units(raw: dict[str, Any], words: list[Word]) -> list[Unit]:
         indexes = [
             i
             for i, word in enumerate(words)
-            if word.handwritten
-            and i not in claimed
+            if i not in claimed
             and any(
                 span["offset"] <= word.offset
                 and word.offset + word.length <= span["offset"] + span["length"]
@@ -53,7 +54,7 @@ def line_units(raw: dict[str, Any], words: list[Word]) -> list[Unit]:
         if indexes:
             claimed.update(indexes)
             groups.append(indexes)
-    groups += [[i] for i, word in enumerate(words) if word.handwritten and i not in claimed]
+    groups += [[i] for i in range(len(words)) if i not in claimed]
     boxes = [union([words[i].box for i in group]) for group in groups]
     ordered = sorted(zip(boxes, groups, strict=True), key=lambda pair: (pair[0].y0, pair[0].x0))
     return [

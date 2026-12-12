@@ -52,8 +52,15 @@ TARGETS = {
 # The default profile renders at the analysis dpi with no add-on.
 SERVICE = ServiceSettings(**TARGETS)
 HIGH_RESOLUTION = ServiceSettings(**TARGETS, recognition_profile="300dpi-ocrhighres")
-# The synthetic page: three handwritten DI lines and one drawing DI does not read.
-READINGS = {"L001": "Check clearance", "L002": "42 mm", "L003": "Crossing text", "S001": ""}
+# The synthetic page: a printed heading, three handwritten DI lines and one drawing DI does
+# not read. Every DI line is a unit, whatever DI's handwriting label.
+READINGS = {
+    "L001": "Printed heading",
+    "L002": "Check clearance",
+    "L003": "42 mm",
+    "L004": "Crossing text",
+    "S001": "",
+}
 UNITS = list(READINGS)
 # Azure OpenAI strict structured outputs reject these keywords (Microsoft Learn,
 # "Structured outputs", JSON Schema support and limitations).
@@ -208,7 +215,7 @@ def test_live_evidence_is_accepted_by_offline_analyze(demo: tuple, tmp_path: Pat
     assert evidence == read_json(output / "evidence.json", 20_000_000)
     page = evidence["pages"][0]
     assert page["local_review"] == UNATTESTED
-    assert page["vision"]["prompt_version"] == "literal-v3"
+    assert page["vision"]["prompt_version"] == "literal-v4"
     assert evidence["provenance"]["mode"] == "live"
     assert page["vision"]["usage"]["units"] == len(UNITS)
     assert evidence["provenance"]["usage"]["prompt_tokens"] == 10 * len(UNITS)
@@ -233,14 +240,14 @@ def test_every_unit_is_read_once_and_bound_to_its_words_by_index(
         sent = json.dumps(call.kwargs["messages"][1]["content"][0])
         assert all(t not in sent for t in READINGS.values() if t)
     proposals = {p["id"]: p for p in evidence["pages"][0]["vision"]["proposals"]}
-    assert [proposals[u]["word_indexes"] for u in UNITS] == [[1], [2], [3], []]
+    assert [proposals[u]["word_indexes"] for u in UNITS] == [[0], [1], [2], [3], []]
     assert proposals["S001"]["empty"] is True and proposals["S001"]["text"] == ""
     assert evidence["pages"][0]["vision"]["protected"] == []
 
 
 def test_readings_reach_review_and_empty_ones_never_erase(tmp_path: Path) -> None:
     source, evidence_path = generate(tmp_path / "input")
-    readings = READINGS | {"L001": "Check clearence", "L002": "", "S001": "zigzag"}
+    readings = READINGS | {"L002": "Check clearence", "L003": "", "S001": "zigzag"}
     fakes = Fakes(evidence_path, readings)
     run(source, tmp_path / "recognized", fakes)
     analysis = analyze(
@@ -253,6 +260,10 @@ def test_readings_reach_review_and_empty_ones_never_erase(tmp_path: Path) -> Non
     assert empty.text == "42 mm" and empty.ocr_text == "42 mm"
     assert "vision saw no handwriting where Document Intelligence read text" in empty.reasons
     assert by_words[(3,)].text == "Crossing text" and by_words[(3,)].grounded
+    # The printed heading is read too, but stays review-only (never removal geometry).
+    heading = by_words[(0,)]
+    assert heading.grounded is False
+    assert "Document Intelligence labels this text printed" in heading.reasons
     # The drawing DI missed is read by vision: one ungrounded item, not a second ink flag.
     spot = by_words[()]
     assert spot.text == "zigzag" and spot.grounded is False

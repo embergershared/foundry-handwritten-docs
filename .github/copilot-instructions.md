@@ -228,12 +228,13 @@ variables in `config.py`, never resends an ambiguous paid request, and writes ev
 `local_review` unattested. Keep `cli.py` free of any import of `services`, `recognize`,
 `openai` or `azure.identity` (a test checks it). The vision response model must stay
 valid for strict structured outputs (no free-form dicts, length limits or defaults).
-**The vision pass is a required step:** every handwriting unit (`units.py`: each DI line
-holding handwriting, and each missed-ink spot) is read in its own request, and a page is
+**The vision pass is a required step:** every unit (`units.py`: each DI line, whatever
+its handwriting label, and each missed-ink spot) is read in its own request, and a page is
 finished only when every unit has an answer (EMPTY counts). Never add a setting that turns
 it off, and never describe it as optional. DI text is never sent to the model. A reading is
 bound to DI words by `word_indexes`, never by box overlap; boxes come from code, not the
-model. An EMPTY reading never replaces DI's text. The per-unit loop is a documented
+model. An EMPTY reading never replaces DI's text, and a reading of words DI labels printed
+is review-only. The per-unit loop is a documented
 exception to the grouped-requests rule (comment in `recognize.py`); keep requests paced and
 a 429 retry bounded, and never resend a unit whose outcome is unknown.
 Changing the prompt's meaning bumps `PROMPT_VERSION` and the

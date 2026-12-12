@@ -35,7 +35,7 @@ class Settings(BaseModel):
     style_threshold: float = Field(default=0.99, ge=0, le=1)
     calibration_id: str | None = None
     algorithm: str = "uniform-mask-v1"
-    prompt_version: str = "literal-v3"
+    prompt_version: str = "literal-v4"
     di_api_version: str = "2024-11-30"
     font_path: Path | None = None
     font_license_path: Path | None = None
@@ -67,7 +67,7 @@ class ServiceSettings(BaseModel):
     openai_endpoint: str = Field(min_length=1)
     vision_deployment: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
     openai_api_version: str = "2024-10-21"
-    # The vision pass reads every handwriting unit (a DI line, or ink DI did not read) in its
+    # The vision pass reads every unit (a DI line, or ink DI did not read) in its
     # own request: a full-width row band, `band_margin_points` above and below the unit, with
     # the unit marked by a red rectangle `target_padding_points` outside its ink.
     max_units_per_page: int = Field(default=150, ge=0, le=500)

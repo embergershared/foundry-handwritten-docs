@@ -133,18 +133,22 @@ def reconcile(
         indexes = proposal.word_indexes
         if (
             len(set(indexes)) != len(indexes)
-            or any(i < 0 or i >= len(words) or not words[i].handwritten for i in indexes)
+            or any(i < 0 or i >= len(words) for i in indexes)
             or covered & set(indexes)
         ):
             raise ValueError("vision proposal word indexes invalid or claimed twice")
         if proposal.empty and not indexes:
             # No handwriting seen where DI read nothing: the missed-ink item stays as it is.
             continue
-        grounded = bool(indexes)
+        # Words DI labels printed are read too (short handwritten marks are often labelled
+        # printed), but such a reading is never removal geometry: it stays review-only.
+        grounded = bool(indexes) and all(words[i].handwritten for i in indexes)
         ocr = " ".join(words[i].text for i in indexes)
         reasons = list(proposal.uncertainty)
-        if not grounded:
+        if not indexes:
             reasons.append("vision reading of ink Document Intelligence did not recognize")
+        elif not grounded:
+            reasons.append("Document Intelligence labels this text printed")
         if proposal.empty:
             # Keep DI's reading as the text: an empty reading must never erase the line.
             reasons.append("vision saw no handwriting where Document Intelligence read text")

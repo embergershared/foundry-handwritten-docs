@@ -144,7 +144,7 @@ and `pages`. Each page entry has:
 |---|---|
 | `source_page` | Original physical PDF page, not printed label |
 | `di` | Raw GA `2024-11-30` `prebuilt-layout` result for one rendered page, pageNumber 1, explicit `stringIndexType: unicodeCodePoint` |
-| `vision` | `VisionResult` schema: complete/refused/truncated status, one literal reading per handwriting unit (text, `empty`, kind, alternatives, uncertainty), its box and the DI `word_indexes` it covers, and protected regions |
+| `vision` | `VisionResult` schema: complete/refused/truncated status, one literal reading per unit (text, `empty`, kind, alternatives, uncertainty), its box and the DI `word_indexes` it covers, and protected regions |
 | `local_review` | Identified local reviewer, JSON boolean `protection_complete` and `ocr_complete`, plus protected display-point boxes |
 
 Vision boxes and all review geometry use displayed CropBox points, top-left origin. A
@@ -172,7 +172,7 @@ Corrupt checkpoints fail rather than being silently reused.
 
 No Azure provisioning or sample uploads are needed to run the synthetic pipeline.
 `services.py` supplies injectable async adapters for one-page DI layout and a Foundry
-vision reading of one handwriting unit per request. DI requests use code-point offsets
+vision reading of one unit (a DI line or a missed-ink spot) per request. DI requests use code-point offsets
 and optionally `formulas`/`ocrHighResolution`. Vision uses strict structured output,
 literal-only prompts and explicit refusal/truncation rejection.
 
@@ -183,7 +183,7 @@ through the separate stage below.
 ### Live recognition (opt-in)
 
 `handwritten_docs.recognize` renders each selected page, runs DI `prebuilt-layout` on it,
-then has the vision deployment read **every handwriting unit** of the page. The vision pass
+then has the vision deployment read **every unit** of the page (each DI line and each missed-ink spot). The vision pass
 is a required step, not an option: no setting turns it off, and a page is finished only
 when every unit has an answer. It writes `evidence.json` for `analyze`. Each page's `local_review` is
 written **unattested** (no reviewer, both flags `false`, no protected boxes): only a person
@@ -264,17 +264,19 @@ Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and 
 answers in a strict structured-output schema that holds only what it can know; the box,
 word indexes, model name, token usage and prompt version are added in code.
 
-The vision pass (prompt `literal-v3`):
+The vision pass (prompt `literal-v4`):
 
-- **Units.** One per DI line holding handwriting (only its handwritten words; printed words
-  on the line are context), one per handwritten word in no DI line, and one per spot of ink
-  no DI word covers (the missed-ink detector). On the first measured page that is about 75
-  to 80 units.
+- **Units.** One per DI line, whatever DI's handwriting label, one per word in no DI line,
+  and one per spot of ink no DI word covers (the missed-ink detector). Every line is read
+  because, on a page written by hand, DI labels short marks ("A", "40") as printed at 300
+  dpi with `ocrHighResolution`; a reading that covers words DI labels printed stays
+  review-only (never removal geometry). On the first measured page that is about 80 units.
 - **One request per unit.** The image is the page's full-width row band at the profile's
   resolution, `band_margin_points` (12) above and below the unit, with the unit marked by a
   red rectangle `target_padding_points` (2) outside its ink, and the unit's ID. The model is
-  told to transcribe only the handwriting inside the rectangle, literally; a single
-  character is a valid answer, and `empty` means no handwriting. DI's text is never sent,
+  told to transcribe only the writing inside the rectangle, literally, keeping letter case
+  as written, and never to add text from around it; a single character is a valid answer,
+  and `empty` means nothing is written there. DI's text is never sent,
   so the two readings stay independent. The answer must echo the unit ID, and `empty` must
   match an empty text, or the unit fails. The earlier single request carrying the overview
   and every crop answered for a sample and skipped most of a dense page, which is why each
@@ -352,7 +354,7 @@ end to end with five crops (about 10,500 prompt tokens in one request, which is 
 vision deployment needs more than 10 capacity units). DI found 172 handwritten words, but
 the vision model returned only 30 words in 12 short proposals, none agreeing with DI, so
 every word stayed pending review. That single request is replaced by the per-unit pass
-above (`literal-v3`), not yet run live; service-side retention remains unverified.
+above (`literal-v4`); service-side retention remains unverified.
 
 ## Validation and empirical limitations
 
