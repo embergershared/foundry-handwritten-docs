@@ -110,13 +110,15 @@ in an Azure AI Search index, answered by a Foundry hosted agent. It changes noth
 |---|---|
 | Azure AI Search | Basic, keys disabled, system identity, bypass `None`, semantic ranker `free` |
 | Network security perimeter | Enforced; inbound rules for the approved workstation IPv4 `/32` and for this subscription (the hosted agent) |
-| Embedding deployment | `Cohere-Embed-V5-Pro` version `1`, **Global Standard**, capacity 100 |
+| Text embedding deployment | `text-embedding-3-large` version `1`, regional Standard, capacity 50; Search vectorizes questions with it |
+| Image embedding deployment | `Cohere-Embed-V5-Pro` version `1`, **Global Standard**, capacity 100; crop images only |
 | Foundry firewall | Bypass `AzureServices` (Search calls the deployments with its identity); still one workstation IPv4 |
-| RBAC | Operators: Search Service Contributor, Search Index Data Contributor, and Cognitive Services User on the Foundry account. Search identity: Cognitive Services User on the Foundry account |
+| RBAC | Operators: Search Service Contributor, Search Index Data Contributor, and Cognitive Services User on the Foundry account. Search identity: Cognitive Services OpenAI User on the Foundry account |
 
 Two exceptions to the regional, no-bypass posture above, both recorded in the ADR:
 - **Global processing:** the multimodal embedding model is offered only as Global Standard, so
-  crops and approved text sent to it may be processed in any Azure region. Azure Vision multimodal
+  crops (and the question text the local page embeds to search them) may be processed in any Azure
+  region; approved text goes to the regional text model. Azure Vision multimodal
   embeddings are not offered in East US 2 and shut down on 2028-09-25.
 - **Agent network path:** a hosted agent reaches Search only through the perimeter's subscription
   rule (an IP rule or the trusted-services exception does not admit it). The rule admits any managed
@@ -130,6 +132,10 @@ azd env set AZURE_EMBEDDING_DEPLOYMENT knowledge-embedding
 azd env set AZURE_EMBEDDING_MODEL Cohere-Embed-V5-Pro
 azd env set AZURE_EMBEDDING_MODEL_VERSION 1
 azd env set AZURE_EMBEDDING_CAPACITY 100
+azd env set AZURE_TEXT_EMBEDDING_DEPLOYMENT knowledge-text-embedding
+azd env set AZURE_TEXT_EMBEDDING_MODEL text-embedding-3-large
+azd env set AZURE_TEXT_EMBEDDING_MODEL_VERSION 1
+azd env set AZURE_TEXT_EMBEDDING_CAPACITY 50
 azd env set AZURE_SEARCH_SKU basic
 ```
 

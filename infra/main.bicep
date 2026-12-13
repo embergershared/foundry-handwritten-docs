@@ -118,9 +118,9 @@ param visionModelVersion string = '2025-04-14'
 @minValue(1)
 param visionCapacity int = 50
 
-// Knowledge search embeddings: one multimodal model for approved text and crop images.
-// It is offered only as Global Standard, the one documented exception to regional
-// processing (docs/decisions/0002-knowledge-search.md).
+// Knowledge search embeddings (docs/decisions/0002-knowledge-search.md): a multimodal model
+// for crop images, offered only as Global Standard (the one documented exception to regional
+// processing), and a regional text model that Search can vectorize queries with natively.
 param embeddingDeploymentName string = 'knowledge-embedding'
 param embeddingModel string = 'Cohere-Embed-V5-Pro'
 param embeddingModelFormat string = 'Cohere'
@@ -128,6 +128,12 @@ param embeddingModelVersion string = '1'
 @description('Global Standard capacity units (one request and 1,000 tokens per minute each).')
 @minValue(1)
 param embeddingCapacity int = 100
+param textEmbeddingDeploymentName string = 'knowledge-text-embedding'
+param textEmbeddingModel string = 'text-embedding-3-large'
+param textEmbeddingModelVersion string = '1'
+@description('Regional Standard capacity units (1,000 tokens per minute each).')
+@minValue(1)
+param textEmbeddingCapacity int = 50
 
 @description('Azure AI Search pricing tier for the knowledge search stage.')
 @allowed([
@@ -506,6 +512,13 @@ module aiFoundry './modules/ai-foundry/main.bicep' = if (deployAiFoundry) {
               sku: 'GlobalStandard'
               capacity: embeddingCapacity
             }
+            {
+              name: textEmbeddingDeploymentName
+              model: textEmbeddingModel
+              version: textEmbeddingModelVersion
+              sku: 'Standard'
+              capacity: textEmbeddingCapacity
+            }
           ]
         : []
     )
@@ -728,6 +741,9 @@ output AZURE_AI_MODELS_ENDPOINT string = deployEmbedding ? aiFoundry!.outputs.mo
 output AZURE_EMBEDDING_DEPLOYMENT string = deployEmbedding ? embeddingDeploymentName : ''
 output AZURE_EMBEDDING_MODEL string = deployEmbedding ? embeddingModel : ''
 output AZURE_EMBEDDING_MODEL_VERSION string = deployEmbedding ? embeddingModelVersion : ''
+output AZURE_TEXT_EMBEDDING_DEPLOYMENT string = deployEmbedding ? textEmbeddingDeploymentName : ''
+output AZURE_TEXT_EMBEDDING_MODEL string = deployEmbedding ? textEmbeddingModel : ''
+output AZURE_TEXT_EMBEDDING_MODEL_VERSION string = deployEmbedding ? textEmbeddingModelVersion : ''
 output AZURE_VIRTUAL_NETWORK_NAME string = deployNetwork ? network!.outputs.virtualNetworkName : ''
 output AZURE_KEY_VAULT_NAME string = deployKeyVault ? keyVault!.outputs.name : ''
 output AZURE_STORAGE_ACCOUNT_NAME string = deployStorage ? storage!.outputs.name : ''

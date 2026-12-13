@@ -350,6 +350,7 @@ if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence -or $fe
         }
         Assert-KnowledgeSearchSettings -Settings $searchSettings -AiFoundry ([bool] $featureSettings.aiFoundry)
         Assert-EmbeddingModelQuota -Settings $searchSettings -Models $models -Usage $usage
+        Assert-EmbeddingModelQuota -Settings $searchSettings -Models $models -Usage $usage -Prefix AZURE_TEXT_EMBEDDING
     }
     if ($featureSettings.documentIntelligence) {
         $serviceSkus = @(Invoke-AzJson -Arguments @(

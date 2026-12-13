@@ -17,7 +17,8 @@ access is `SecuredByPerimeter` when `publicNetworkAccess` is `Enabled`, otherwis
 Private endpoints are not implemented by this module.
 
 The service has a system identity, output as `principalId`: the composition grants it
-`Cognitive Services User` on the Foundry account for query vectors and knowledge-base planning.
+`Cognitive Services OpenAI User` on the Foundry account for query vectors and knowledge-base planning
+(OpenAI models only; it never calls the Cohere deployment).
 
 `operatorPrincipalIds` receive Search Service Contributor (index definitions) and Search Index
 Data Contributor (documents and queries) on this service only when `enableRoleAssignments` is

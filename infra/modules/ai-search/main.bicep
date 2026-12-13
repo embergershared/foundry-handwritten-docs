@@ -202,7 +202,7 @@ output id string = search.id
 @description('Resource name.')
 output name string = search.name
 
-@description('Principal ID of the system identity, granted Cognitive Services User on Foundry by the composition.')
+@description('Principal ID of the system identity, granted Cognitive Services OpenAI User on Foundry by the composition.')
 output principalId string = search.identity.principalId
 
 @description('Data-plane endpoint, for example https://<name>.search.windows.net.')

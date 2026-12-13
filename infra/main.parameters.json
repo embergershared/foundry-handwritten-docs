@@ -62,6 +62,18 @@
     "embeddingCapacity": {
       "value": "${AZURE_EMBEDDING_CAPACITY=100}"
     },
+    "textEmbeddingDeploymentName": {
+      "value": "${AZURE_TEXT_EMBEDDING_DEPLOYMENT=knowledge-text-embedding}"
+    },
+    "textEmbeddingModel": {
+      "value": "${AZURE_TEXT_EMBEDDING_MODEL=text-embedding-3-large}"
+    },
+    "textEmbeddingModelVersion": {
+      "value": "${AZURE_TEXT_EMBEDDING_MODEL_VERSION=1}"
+    },
+    "textEmbeddingCapacity": {
+      "value": "${AZURE_TEXT_EMBEDDING_CAPACITY=50}"
+    },
     "searchSku": {
       "value": "${AZURE_SEARCH_SKU=basic}"
     }

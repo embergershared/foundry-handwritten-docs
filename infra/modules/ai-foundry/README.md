@@ -34,7 +34,7 @@ Grant workloads `Cognitive Services OpenAI User` on the account for chat and Rea
 | `enableRoleAssignments` | bool | no | Default true |
 | `logAnalyticsWorkspaceId` | string | no | Enables `AllMetrics` only, never request/response logging |
 | `grantModelInference` | bool | no | Default false; also grants operators `Cognitive Services User` on the account |
-| `serviceInferencePrincipalIds` | array | no | Service identities (the Search identity) granted `Cognitive Services User` on the account |
+| `serviceInferencePrincipalIds` | array | no | Service identities (the Search identity) granted `Cognitive Services OpenAI User` on the account (OpenAI models only) |
 | `networkBypass` | string | no | `None` (default) or `AzureServices`; knowledge search sets `AzureServices` so Search can call the deployments |
 
 Network ACLs always default to Deny, without a trusted-service bypass unless

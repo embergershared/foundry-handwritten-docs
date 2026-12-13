@@ -113,8 +113,12 @@ Test-Case 'Foundry project and inference grants use distinct scopes' {
     $roles = @($template.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments')
     Assert-Equal -Actual $roles.Count -Expected 4 -Message 'Project, OpenAI, model-inference and service grants.'
     $modelInference = @($roles | Where-Object { $_.properties.roleDefinitionId -match 'a97b65f3' })
-    Assert-Equal -Actual $modelInference.Count -Expected 2 -Message 'Cognitive Services User for operators and for the Search identity.'
-    foreach ($grant in $modelInference) {
+    Assert-Equal -Actual $modelInference.Count -Expected 1 -Message 'Cognitive Services User for operators only.'
+    $service = @($roles | Where-Object { [string] $_.copy.count -match 'serviceInferencePrincipalIds' })
+    Assert-Equal -Actual $service.Count -Expected 1 -Message 'One grant for service identities.'
+    Assert-Match -Actual $service[0].properties.roleDefinitionId -Pattern '5e0bd9bd' `
+        -Message 'The Search identity gets only Cognitive Services OpenAI User (it calls OpenAI models only).'
+    foreach ($grant in @($modelInference) + @($service)) {
         Assert-NotMatch -Actual $grant.scope -Pattern 'projects' -Message 'Model inference is account-scoped.'
         Assert-Match -Actual ([string] $grant.copy.count) -Pattern 'grantModelInference|serviceInferencePrincipalIds' `
             -Message 'Model-inference grants exist only when knowledge search asks for them.'
@@ -158,6 +162,8 @@ Test-Case 'Recognition services remain opt-in in every existing profile' {
         -Message 'Foundry keeps bypass None unless knowledge search is on.'
     $globalSkus = [regex]::Matches($composition, "sku: 'GlobalStandard'").Count
     Assert-Equal -Actual $globalSkus -Expected 1 -Message 'The embedding deployment is the one Global Standard exception.'
+    $regionalSkus = [regex]::Matches($composition, "sku: 'Standard'").Count
+    Assert-Equal -Actual $regionalSkus -Expected 2 -Message 'The vision and text embedding deployments stay regional.'
 }
 
 function New-TestSearchSettings {
@@ -184,6 +190,32 @@ function New-TestEmbeddingEvidence {
     }
 }
 
+function New-TestTextEmbeddingEvidence {
+    return @{
+        Models = @([pscustomobject] @{
+            kind = 'AIServices'
+            model = [pscustomobject] @{
+                name = 'text-embedding-3-large'; version = '1'; lifecycleStatus = 'GenerallyAvailable'
+                deprecation = [pscustomobject] @{ inference = '2099-01-01T00:00:00Z' }
+                skus = @(
+                    [pscustomobject] @{
+                        name = 'Standard'; usageName = 'OpenAI.Standard.text-embedding-3-large'
+                        capacity = [pscustomobject] @{ minimum = $null; maximum = 350; step = $null }
+                    },
+                    [pscustomobject] @{
+                        name = 'GlobalStandard'; usageName = 'OpenAI.GlobalStandard.text-embedding-3-large'
+                        capacity = [pscustomobject] @{ minimum = $null; maximum = 2000; step = $null }
+                    }
+                )
+            }
+        })
+        Usage = @([pscustomobject] @{
+            name = [pscustomobject] @{ value = 'OpenAI.Standard.text-embedding-3-large' }
+            limit = 350; currentValue = 0
+        })
+    }
+}
+
 Test-Case 'Knowledge search settings need Foundry, a pinned model and a positive capacity' {
     $settings = New-TestSearchSettings
     Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true
@@ -201,6 +233,16 @@ Test-Case 'Knowledge search settings need Foundry, a pinned model and a positive
         Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
             -Message 'Embedding capacity must be a positive integer.'
     }
+    foreach ($bad in @('latest', '')) {
+        $settings = New-TestSearchSettings
+        $settings.AZURE_TEXT_EMBEDDING_MODEL_VERSION = $bad
+        Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
+            -Message 'The text embedding model version must be pinned.'
+    }
+    $settings = New-TestSearchSettings
+    $settings.AZURE_TEXT_EMBEDDING_DEPLOYMENT = $settings.AZURE_EMBEDDING_DEPLOYMENT
+    Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
+        -Message 'The two embedding deployments need distinct names.'
     $settings = New-TestSearchSettings
     $settings.AZURE_SEARCH_SKU = 'free'
     Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
@@ -222,6 +264,23 @@ Test-Case 'Embedding quota check accepts only the approved Global Standard SKU' 
     $evidence.Models[0].model.deprecation.inference = '2020-01-01T00:00:00Z'
     Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence } `
         -Message 'A retired embedding model cannot be deployed.'
+}
+
+Test-Case 'Text embedding quota check accepts only the regional Standard SKU' {
+    $settings = New-TestSearchSettings
+    $evidence = New-TestTextEmbeddingEvidence
+    Assert-EmbeddingModelQuota -Settings $settings @evidence -Prefix AZURE_TEXT_EMBEDDING
+    $evidence.Usage[0].currentValue = 320
+    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence -Prefix AZURE_TEXT_EMBEDDING } `
+        -Message 'Insufficient regional quota must stop deployment, with no global fallback.'
+    $evidence = New-TestTextEmbeddingEvidence
+    $evidence.Models[0].model.skus = @($evidence.Models[0].model.skus[1])
+    $evidence.Usage = @([pscustomobject] @{
+        name = [pscustomobject] @{ value = 'OpenAI.GlobalStandard.text-embedding-3-large' }
+        limit = 2000; currentValue = 0
+    })
+    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence -Prefix AZURE_TEXT_EMBEDDING } `
+        -Message 'The text model never falls back to Global Standard.'
 }
 
 Test-Case 'Search disables keys, sits in an enforced perimeter and logs only metrics' {

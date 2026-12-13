@@ -52,7 +52,7 @@ param logAnalyticsWorkspaceId string = ''
 @description('Also grant operators Cognitive Services User on the account, which non-OpenAI Foundry Models (such as the Cohere embedding deployment) require for Entra inference.')
 param grantModelInference bool = false
 
-@description('Service identities (the Azure AI Search system identity) granted Cognitive Services User on the account, for query vectors and knowledge-base planning.')
+@description('Service identities (the Azure AI Search system identity) granted Cognitive Services OpenAI User on the account, for query vectors and knowledge-base planning with OpenAI models only.')
 param serviceInferencePrincipalIds array = []
 
 @description('Firewall bypass. AzureServices admits trusted Azure services such as Azure AI Search calling with its managed identity; None admits only the allowed client IPv4.')
@@ -160,16 +160,19 @@ resource modelInferenceUsers 'Microsoft.Authorization/roleAssignments@2022-04-01
   }
 ]
 
+// The Search identity calls only OpenAI models (the text vectorizer and the knowledge base's
+// chat model), so it gets the least-privilege Cognitive Services OpenAI User.
+// https://learn.microsoft.com/azure/search/vector-search-vectorizer-azure-open-ai
 resource serviceInferenceUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for principalId in (enableRoleAssignments ? serviceInferencePrincipalIds : []): {
-    name: guid(account.id, principalId, 'a97b65f3-24c7-4388-baec-2e87135dc908')
+    name: guid(account.id, principalId, '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
     scope: account
     properties: {
       principalId: principalId
       principalType: 'ServicePrincipal'
       roleDefinitionId: subscriptionResourceId(
         'Microsoft.Authorization/roleDefinitions',
-        'a97b65f3-24c7-4388-baec-2e87135dc908'
+        '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
       )
     }
   }

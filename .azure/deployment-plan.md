@@ -38,16 +38,18 @@ separate explicit approval.**
 | Feature override | `aiSearch` (requires `aiFoundry`); off in every profile |
 | Azure AI Search | Basic, 1 replica/partition, semantic ranker `free`, keys disabled, system identity, firewall bypass `None` |
 | Network security perimeter | Enforced association of Search; inbound rules: the approved workstation IPv4 `/32` and this subscription (the Foundry hosted agent's managed identity). Public access is `SecuredByPerimeter` only when AI public access is approved |
-| Embedding deployment | `knowledge-embedding`: `Cohere-Embed-V5-Pro` version `1`, **Global Standard** (only SKU offered; documented data-processing exception), capacity 100, no automatic upgrade |
-| Foundry firewall | Bypass `AzureServices` while knowledge search is on, so the Search identity can call the embedding and chat deployments; still one workstation IPv4 |
-| Roles | Operators: Search Service Contributor and Search Index Data Contributor on Search, Cognitive Services User on the Foundry account. Search identity: Cognitive Services User on the Foundry account |
-| Outputs | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_NAME`, `AZURE_AI_MODELS_ENDPOINT`, `AZURE_EMBEDDING_DEPLOYMENT`, `AZURE_EMBEDDING_MODEL`, `AZURE_EMBEDDING_MODEL_VERSION`; no keys |
+| Text embedding deployment | `knowledge-text-embedding`: `text-embedding-3-large` version `1`, regional Standard, capacity 50, no automatic upgrade; the index's native Azure OpenAI vectorizer uses it for the knowledge base |
+| Image embedding deployment | `knowledge-embedding`: `Cohere-Embed-V5-Pro` version `1`, **Global Standard** (only SKU offered; documented data-processing exception), capacity 100, no automatic upgrade; crop images only |
+| Foundry firewall | Bypass `AzureServices` while knowledge search is on, so the Search identity can call the text embedding and chat deployments; still one workstation IPv4 |
+| Roles | Operators: Search Service Contributor and Search Index Data Contributor on Search, Cognitive Services User on the Foundry account. Search identity: Cognitive Services OpenAI User on the Foundry account (OpenAI models only) |
+| Outputs | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_NAME`, `AZURE_AI_MODELS_ENDPOINT`, `AZURE_EMBEDDING_DEPLOYMENT`, `AZURE_EMBEDDING_MODEL`, `AZURE_EMBEDDING_MODEL_VERSION`, `AZURE_TEXT_EMBEDDING_DEPLOYMENT`, `AZURE_TEXT_EMBEDDING_MODEL`, `AZURE_TEXT_EMBEDDING_MODEL_VERSION`; no keys |
 | Later phases | Knowledge source, knowledge base, toolbox connection, container registry, hosted agent and its Search Index Data Reader grant (#50); local page client (#51) |
 | Idle cost | Search Basic USD 0.101/hour in East US 2 (public retail price checked 2026-12-13), about USD 74/month; embeddings and agent runs per use |
 
-Preflight adds: `aiSearch` needs `aiFoundry`; the embedding deployment name, pinned model version
-(never `latest`), positive capacity and `basic`/`standard` tier; the pinned model offered in the
-region with its Global Standard SKU, not retired, and enough Global Standard quota.
+Preflight adds: `aiSearch` needs `aiFoundry`; for each embedding deployment a valid, distinct name,
+pinned model version (never `latest`) and positive capacity; the `basic`/`standard` tier; each pinned
+model offered in the region and not retired, with enough quota on its one approved SKU (Global
+Standard for the image model, regional Standard for the text model, never a fallback).
 
 ## Target
 
