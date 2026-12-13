@@ -239,8 +239,8 @@ exception to the grouped-requests rule (comment in `recognize.py`); keep request
 a 429 retry bounded, and never resend a unit whose outcome is unknown.
 Changing the prompt's meaning bumps `PROMPT_VERSION` and the
 `prompt_version` setting together. The recognition render dpi and DI add-ons come from a
-named profile in `RECOGNITION_PROFILES` (`config.py`, chosen with
-`HANDWRITTEN_DOCS_RECOGNITION_PROFILE`), are part of the page cache key and recorded in the
+named profile in `RECOGNITION_PROFILES` (`config.py`, the first entry is the default, now
+`300dpi-ocrhighres`; chosen with `HANDWRITTEN_DOCS_RECOGNITION_PROFILE`), are part of the page cache key and recorded in the
 evidence provenance; keep them apart from the analysis `Settings.dpi`, which drives export
 masks. Add a profile there rather than a new variable. Ink no DI word
 covers becomes a review item with no text (`ink.py`); it is never filled in. The

@@ -245,12 +245,15 @@ What DI and the vision model see is a named profile, chosen with the optional
 
 | Profile | Page image sent to both services | DI add-ons |
 |---|---|---|
-| `144dpi` (default) | 144 dpi | none |
-| `300dpi-ocrhighres` | 300 dpi | `ocrHighResolution` (paid add-on) |
+| `300dpi-ocrhighres` (default) | 300 dpi | `ocrHighResolution` (paid add-on) |
+| `144dpi` | 144 dpi | none |
 
-Both scored well on the first measured page, each better on different rows (see
-[Recognition inputs measured](#recognition-inputs-measured)), so tuning runs a page with one,
-then the other, into two output folders and compares them. The profile, render dpi and
+`300dpi-ocrhighres` reads the measured page best on every count against the corrected reference
+(see [Recognition inputs measured](#recognition-inputs-measured)), so it is the default (#43). Each
+still reads some rows the other misses, so tuning runs a page with one, then the other, into two
+output folders and compares them. A run without the variable renders at 300 dpi with the add-on;
+an output folder that already holds a page recognized with `144dpi` is refused, so use a new
+folder or set `144dpi`. The profile, render dpi and
 add-ons are recorded in `evidence.json` under `provenance.recognition`. A new profile is one
 entry in `RECOGNITION_PROFILES` in `config.py`; an unknown name fails before any call. The
 analysis raster keeps its own `dpi`: DI and vision coordinates are scaled by page size, so
@@ -277,9 +280,9 @@ already holding the page with other inputs is refused); remove the variable to g
 the default:
 
 ```powershell
-$env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '300dpi-ocrhighres'
-.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>-300dpi-ocrhighres
-.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>-300dpi-ocrhighres\evidence.json --output artifacts\<run>-300dpi-ocrhighres
+$env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '144dpi'
+.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>-144dpi
+.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>-144dpi\evidence.json --output artifacts\<run>-144dpi
 Remove-Item Env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE
 ```
 
@@ -333,27 +336,31 @@ Logs never contain endpoints, tenant IDs, file names or document text.
 #### Recognition inputs measured
 
 One dense scanned handwritten page (84 reference rows: 79 written, 5 blank) was recognized four times with the same prompt and deployment, and each run scored
-against the owner's corrected transcription. A row is exact when DI's words in its box
-match the reference exactly.
+against the owner's corrected transcription (six rows corrected again on 2026-12-12, see the last
+point below; all scores here are against the corrected version). A row is exact when DI's words in
+its box match the reference exactly.
 
 | Render dpi, DI add-ons | Exact rows | Character accuracy | Text on blank rows | Single-letter cells read | Prompt tokens |
 |---|---|---|---|---|---|
-| 144, none (profile `144dpi`, default) | **65/79** | **97.1%** | 1/5 | 0/6 | 10,463 |
-| 200, none | 49/79 | 94.5% | 1/5 | 0/6 | 9,763 |
-| 300, none | 63/79 | 96.6% | 3/5 | 0/6 | 11,474 |
-| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`) | 63/79 | 96.8% | **0/5** | **2/6** | 11,511 |
+| 144, none (profile `144dpi`) | 59/79 | 95.9% | 1/5 | 0/6 | 10,463 |
+| 200, none | 45/79 | 93.6% | 1/5 | 0/6 | 9,763 |
+| 300, none | **60/79** | **96.0%** | 3/5 | 0/6 | 11,474 |
+| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`, default) | **60/79** | **96.0%** | **0/5** | **2/6** | 11,511 |
 
 - 200 dpi is clearly worse, and 300 dpi without the add-on puts the most text on blank areas.
-- 144 dpi and 300 dpi with `ocrHighResolution` differ by two rows, each reading rows the
-  other misses; neither is better everywhere. 144 dpi reads the most rows exactly; 300 dpi
-  with the add-on is the only one that read any of the single-letter cells DI otherwise
-  leaves empty, the only one that put no text on blank areas, and left the fewest table cells
-  empty where the page has writing (4, against 7 at 144 dpi). Both are kept as profiles, with
-  144 dpi as the default, so later changes can be measured with each.
-- Eleven rows are wrong in both: four single-letter cells left empty and the same word-level
+- 300 dpi with `ocrHighResolution` reads one row more than 144 dpi (tied with 300 dpi without
+  the add-on), is the only one that read any of the single-letter cells DI otherwise leaves
+  empty, the only one that put no text on blank areas, and left the fewest table cells empty
+  where the page has writing (4, against 7 at 144 dpi). Each still reads rows the other misses.
+  Both are kept as profiles so later changes can be measured with each; 300 dpi with the
+  add-on is the default since #43.
+- Seventeen rows are wrong in both: four single-letter cells left empty and the same word-level
   misreads. Changing the image does not fix them; the per-line vision pass (#27) is meant to.
-- The reference was pre-filled from the 144 dpi run, so where a misreading was not noticed it
-  favours that run. One page is a small sample: re-measure on more pages.
+- The reference was pre-filled from the 144 dpi run. On 2026-12-12 six rows that still held that
+  run's misreadings were corrected against the page (a name, a date, two descriptions, and two page
+  numbers checked against the pages they point to, read locally). 144 dpi had been scored right on
+  all six, which is why it led 65 to 63 rows before the correction (#40). One page is a small
+  sample: re-measure on more pages.
 
 #### Vision pass measured
 
@@ -363,21 +370,21 @@ rows where DI and vision read the same, and how many of those are right.
 
 | Prompt, profile | Units | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Vision text on blank rows | Prompt tokens | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| `literal-v2` single request, `144dpi` | 12 proposals | 0/79 | 0/79 | 65/79 | 6 (0) | 0/5 | 10,463 | 16 |
-| `literal-v3`, `144dpi` | 80 | 48/79 | 55/79 | 71/79 | 43 (42) | 3/5 | 79,040 | 169 |
-| `literal-v3`, `300dpi-ocrhighres` | 75 | 50/79 | 58/79 | 69/79 | 45 (44) | 3/5 | 86,850 | 161 |
-| `literal-v4`, `144dpi` | 82 | 53/79 | 58/79 | **72/79** | 47 (46) | 4/5 | 85,936 | 171 |
-| `literal-v4`, `300dpi-ocrhighres` | 82 | **57/79** | **64/79** | 70/79 | **51 (50)** | 3/5 | 99,876 | 173 |
+| `literal-v2` single request, `144dpi` | 12 proposals | 0/79 | 0/79 | 59/79 | 6 (0) | 0/5 | 10,463 | 16 |
+| `literal-v3`, `144dpi` | 80 | 50/79 | 57/79 | 67/79 | 43 (42) | 3/5 | 79,040 | 169 |
+| `literal-v3`, `300dpi-ocrhighres` | 75 | 52/79 | 59/79 | 68/79 | 45 (44) | 3/5 | 86,850 | 161 |
+| `literal-v4`, `144dpi` | 82 | 55/79 | 60/79 | 68/79 | 47 (46) | 4/5 | 85,936 | 171 |
+| `literal-v4`, `300dpi-ocrhighres` | 82 | **59/79** | **65/79** | **69/79** | **51 (50)** | 3/5 | 99,876 | 173 |
 
 - Reading each unit on its own turns the vision model from no usable second reading into one
   that is right on most rows, and fixes rows DI misreads; together, one of the two is right on
-  70 to 72 rows, against 63 to 65 for DI alone.
+  67 to 69 rows, against 59 to 60 for DI alone.
 - Agreement is a strong signal: when DI and vision agree they are right on all rows but one.
   Disagreements go to the reviewer, as every reading does.
 - `literal-v4` (keep letter case, nothing from outside the box, every DI line read) gained 5
   and 7 rows. At 300 dpi with `ocrHighResolution`, DI labels short marks printed; reading every
   line recovered them.
-- Still open: the model still writes some capitals in mixed case (5 to 7 rows), still adds
+- Still open: the model still writes some capitals in mixed case (5 to 6 rows), still adds
   text from just outside the box on a few rows, and reads text in 3 to 4 of the 5 blank rows
   (margin spots near other writing). Single digits remain its weakest point. A stronger model
   (#29) and the band's height are the next things to measure.
@@ -392,7 +399,7 @@ the repeated-word check. A row counts as flagged when a flagged item is centred 
 | Profile | Items flagged | Agreed and right rows flagged | Disagreeing rows flagged | Right spelling offered | Agreed but wrong rows caught |
 |---|---|---|---|---|---|
 | `144dpi` | 4 | **0**/46 | 4 | **4** of 4 | 0/1 |
-| `300dpi-ocrhighres` | 7 | **0**/50 | 7 | 3 of 7 | 0/1 |
+| `300dpi-ocrhighres` | 7 | **0**/50 | 7 | 4 of 7 | 0/1 |
 
 - No false flag on a row both readings got right, so the check takes no row away from a
   later acceptance-without-review rule (#33). A first version that offered any close spelling,
