@@ -176,8 +176,13 @@ DI pixels/inches are scaled against that exact rendered page, with aspect/orient
 validation. Code-point spans are checked against word content, including non-BMP text;
 partial handwriting spans do not provide full-word strong style evidence.
 Table row/column/cell context and literal formula records are retained separately.
-Readings of ink DI did not read, and DI-only handwriting, are review-only. Refusals,
-truncation, invalid enums/spans/geometry and unknown schema fields fail explicitly.
+Readings of ink DI did not read, and DI-only handwriting, are review-only. Refusals, content
+filter blocks, invalid enums/spans/geometry and unknown schema fields fail explicitly. Two unit
+answers are not failures, since at temperature 0 the same answer comes back on every rerun and
+would stop every run at that unit: an answer whose `empty` flag and text disagree is read by its
+text (text means not empty), and an answer cut off at the output limit (a repeating answer) is
+no vision reading. Both are saved, so they are never sent again, and the item goes to review
+with the reason; a line item keeps DI's text.
 
 The import envelope preserves raw responses through the evidence digest; retain the
 original private evidence file alongside outputs. Model/API/prompt versions and usage
@@ -315,10 +320,22 @@ The vision pass (prompt `literal-v4`):
   `local_review`. Handwriting that DI did not read and that is too large for the missed-ink
   detector (`ink_spot_max_*`) is not read by the model either.
 - `max_units_per_page` (150) stops a page with more units before any vision request.
+- **Page-type profiles** (`layout.py`, #35). A page whose title (before the table in DI's
+  reading order) names a table of contents, over a DI table whose header row has a PAGE
+  column, is a table of contents. Each unit is placed in its table row and column from DI's
+  own cells: by word span, or for missed ink by the cell around its centre; a unit across two
+  cells, in the header or outside the table gets no place. With page profiles on (the
+  default, on measured evidence; `HANDWRITTEN_DOCS_PAGE_PROFILES=off` turns them off), a
+  placed unit's request carries one more text part, `context:`, saying which column it is in and what such
+  cells usually hold, from a fixed wording (never DI's text), ending with the instruction to
+  transcribe exactly what is in the rectangle even when it does not look like that. Off,
+  the request is unchanged. The switch and the profile version are recorded in
+  `provenance.recognition` and are part of the page and unit keys; `usage.context_units`
+  counts the units that got a context.
 
 Each completed page is saved under `<output>\recognition\` and reused on a rerun without
 any service call; a different page image, render dpi, DI add-ons, prompt, deployment, API
-version or unit setting needs a new output directory. DI's result and each unit's answer
+version, unit setting or page-profile switch needs a new output directory. DI's result and each unit's answer
 are saved as they arrive (`page-<n>-di.json`, `page-<n>-units\`), so a rerun after a failed
 unit sends only the units still missing. A page with any unit unanswered is not saved as
 complete and no `evidence.json` is written. A unit whose outcome is unknown (connection
@@ -434,6 +451,107 @@ vision deployment needs more than 10 capacity units). DI found 172 handwritten w
 the vision model returned only 30 words in 12 short proposals, none agreeing with DI, so
 every word stayed pending review. That single request is replaced by the per-unit pass
 above (`literal-v4`); service-side retention remains unverified.
+
+#### Page-type profiles measured
+
+The `analyze` stage applies the table-of-contents profile whatever the recognize switch: it
+puts the readings back together as rows in `analysis.json` (`pages[].layout`: the page type,
+the profile version, and per DI table row its indent level and the annotation IDs of its
+DESCRIPTION, REVISION and PAGE cells, so a reviewer's correction is what the row shows), and
+adds a review reason to a reading that breaks its column's rule: a REVISION cell that is not
+one letter, more than one reading in one REVISION cell, a PAGE cell that is not a page number
+(digits with an optional letter, roman numerals, a list of those, an optional trailing dot),
+or a page number lower than in a row above. `N/A` is allowed in both. A flag never changes the
+text; any reason already keeps a reading from automatic replacement.
+
+On the measured page, applied to the two `literal-v4` runs above (no new service call), scored
+against the corrected reference:
+
+| Run | Page type found | Rows | Flags on wrong readings | Flags on right readings | Wrong REVISION/PAGE readings not flagged |
+|---|---|---|---|---|---|
+| `literal-v4`, `144dpi` | table of contents | 21 | 4 | 0 | 2 |
+| `literal-v4`, `300dpi-ocrhighres` | table of contents | 21 | 5 | 1 | 0 |
+
+- The flags catch letters read for digits in PAGE cells and a symbol read for a revision
+  letter; the one false flag is a right reading sharing its REVISION cell with a stray mark.
+- Not caught: a plausible wrong number (a page number still increasing), and a missing
+  trailing dot or second letter.
+- Applied to the owner's corrected text itself, the rules flag 2 of 41 REVISION and PAGE
+  cells: a REVISION cell holding two letters, and a page number that is lower than in a row
+  above as written on the page. An order flag on a right reading points at the document, not
+  at the reading; in both runs that cell was misread anyway and flagged as not being a page
+  number.
+
+The context line in the vision request was then measured live on 2026-12-12: the measured
+page four times in a row, each profile with `HANDWRITTEN_DOCS_PAGE_PROFILES` off then on
+(`literal-v4`, `gpt-4.1-2025-04-14`, 82 units each; 62 units got a context at 144 dpi, 64 at
+300 dpi). Scored as in [Vision pass measured](#vision-pass-measured):
+
+| Profile, page profiles | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Flags on wrong / right readings | Prompt tokens | Seconds |
+|---|---|---|---|---|---|---|---|
+| `144dpi`, off | 54/79 | 59/79 | 68/79 | 46 (45) | 4 / 0 | 85,936 | 171 |
+| `144dpi`, on | **57/79** | **60/79** | 69/79 | 47 (47) | 2 / 2 | 89,866 | 171 |
+| `300dpi-ocrhighres`, off | 59/79 | **65/79** | **69/79** | 50 (50) | 5 / 1 | 99,876 | 173 |
+| `300dpi-ocrhighres`, on | **60/79** | 64/79 | 68/79 | **52 (52)** | 4 / 2 | 103,926 | 178 |
+
+| Column (rows) | `144dpi` wrong→right / right→wrong | `300dpi-ocrhighres` wrong→right / right→wrong |
+|---|---|---|
+| DESCRIPTION (21) | 2 / 0 | 2 / 1 |
+| REVISION (20) | 1 / 0 | 0 / 0 |
+| PAGE (21) | 1 / 2 | 1 / 1 |
+| Outside the table, no context (17) | 1 / 0 | 0 / 0 |
+
+- The context gains 3 and 1 exact rows. The same rows move in both profiles, so it is not only
+  run-to-run noise: section titles in capitals are kept in capitals, a three-digit page number
+  read as letters is read right, and a two-letter REVISION cell is read whole.
+- It also costs rows, in the PAGE column: a page number 1 read as a roman numeral in both
+  profiles, and a 2 read as a letter. The wording mentions roman numerals, which pulls single
+  digits toward them.
+- A wrong reading that now fits the pattern escapes the checks: flags on wrong readings drop
+  from 4 to 2 and from 5 to 4. The flags on right readings are the page number that is out of
+  order on the page itself, now read right, and the two-letter REVISION cell (or, at 300 dpi,
+  a right letter sharing its cell with a stray mark).
+- About 4,000 more prompt tokens a page (about 5%), no change in time. The row "outside the
+  table" moving with no change in its requests shows the noise of one run: about one row.
+- All scores here are against the reference as corrected on 2026-12-12 (#40). DI read 59 and 60
+  rows exactly in these runs, as in the corrected [Recognition inputs measured](#recognition-inputs-measured);
+  the runs with the context off (54 and 59 vision rows) are within a row of the recorded
+  `literal-v4` runs (55 and 59).
+
+The PAGE wording was then cut to "usually hold a page number" (profile `toc-v2`, no roman
+numerals) and the two runs with the context were repeated (the 144 dpi run met 429s from
+another approved run on the same deployment, stopped after its retries, and was resumed:
+27 answers reused, the other 55 sent):
+
+| Profile, page profiles | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Flags on wrong / right readings | Prompt tokens |
+|---|---|---|---|---|---|---|
+| `144dpi`, off | 54/79 | 59/79 | 68/79 | 46 (45) | 4 / 0 | 85,936 |
+| `144dpi`, on, `toc-v2` | **60/79** | **63/79** | **70/79** | **49 (49)** | 1 / 2 | 89,614 |
+| `300dpi-ocrhighres`, off | 59/79 | **65/79** | **69/79** | 50 (50) | 5 / 1 | 99,876 |
+| `300dpi-ocrhighres`, on, `toc-v2` | 59/79 | 64/79 | 67/79 | **52 (52)** | 3 / 2 | 103,674 |
+
+| Column (rows) | `144dpi` wrong→right / right→wrong | `300dpi-ocrhighres` wrong→right / right→wrong |
+|---|---|---|
+| DESCRIPTION (21) | 3 / 0 | 1 / 2 |
+| REVISION (20) | 1 / 0 | 0 / 0 |
+| PAGE (21) | 2 / 0 | 1 / 0 |
+| Outside the table, no context (17) | 0 / 0 | 0 / 0 |
+
+- The PAGE column no longer loses rows: single digits stay digits, and a page number with a
+  letter is now read right at 144 dpi.
+- At 144 dpi, the default profile, the context gains 6 exact rows and loses none, and every
+  other column rises too. At 300 dpi the result is mixed: even on exact rows (59), one row
+  fewer ignoring case (64 against 65) and two fewer where DI or vision is right (67 against
+  69). Two DESCRIPTION rows are lost there (a symbol dropped from a title in both runs with
+  the context, so reproducible and likely the wording, and a letter read as a digit) against
+  two gained.
+- Fewer wrong readings are left to flag; the two flags on right readings are the same as with
+  the first wording (the out-of-order page number, and a REVISION cell).
+- **Page profiles are on by default** (`toc-v2`): a clear gain at 144 dpi, the default
+  profile, and a mixed result at 300 dpi. One page and one run of each is a small sample (about
+  one row of noise); re-measure on more tables of contents, and with the DESCRIPTION wording,
+  before relying on it at 300 dpi.
+
 
 ## Validation and empirical limitations
 

@@ -7,6 +7,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Page-type profiles, starting with tables of contents: a titled Document Intelligence table
+  with a PAGE column is recognized, its readings are put back together as rows in
+  `analysis.json`, and a cell that breaks its column's rule (not one revision letter, not a page
+  number, a page number lower than above) is flagged for review, never changed. Each table cell's
+  vision request is told which column it is in (`HANDWRITTEN_DOCS_PAGE_PROFILES`, on by default):
+  on the measured page that gains 6 exact rows at 144 dpi (the default profile) and is mixed at
+  300 dpi (#36).
 - Analysis: a repeated-word check across the selected pages flags a word one or two letters
   away from a spelling both readings agree on elsewhere, and offers that spelling; nothing is
   corrected and no model request sees it. On the measured page it flags no row both readings
@@ -49,6 +56,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `144dpi` (#43).
 
 ### Fixed
+- Tests: the default-profile test expects the page-profile keys in the recognition provenance,
+  so the suite passes again on main after the 300 dpi default and page profiles merged together (#53).
+- Live recognition: a vision answer that contradicts itself (marked empty with text, or not
+  empty with none) or is cut off at the output limit no longer stops the run, where every rerun
+  stopped at the same unit; it is saved, read by its text or as no reading, and its item goes to
+  review with the reason (#42).
 - Docs: the measured-page scores are re-measured against the corrected reference transcription
   (six rows still held the 144 dpi Document Intelligence misreadings). Document Intelligence reads
   59 to 60 of 79 rows exactly (was 63 to 65), the vision pass 55 to 59 (was 53 to 57), and
