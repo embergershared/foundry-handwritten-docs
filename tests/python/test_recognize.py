@@ -663,5 +663,8 @@ def test_switching_page_profiles_never_reuses_a_result(demo: tuple, tmp_path: Pa
     run(source, tmp_path / "run", fakes)
     with pytest.raises(ValueError, match="another request"):
         run(
-            source, tmp_path / "run", fakes, service=ServiceSettings(**TARGETS, page_profiles=False)
+            source,
+            tmp_path / "run",
+            fakes,
+            service=ServiceSettings(**TARGETS, page_profiles=False),
         )

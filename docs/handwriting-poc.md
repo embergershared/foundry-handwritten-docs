@@ -456,22 +456,23 @@ one letter, more than one reading in one REVISION cell, a PAGE cell that is not 
 or a page number lower than in a row above. `N/A` is allowed in both. A flag never changes the
 text; any reason already keeps a reading from automatic replacement.
 
-On the measured page, applied to the two `literal-v4` runs above (no new service call):
+On the measured page, applied to the two `literal-v4` runs above (no new service call), scored
+against the corrected reference:
 
 | Run | Page type found | Rows | Flags on wrong readings | Flags on right readings | Wrong REVISION/PAGE readings not flagged |
 |---|---|---|---|---|---|
-| `literal-v4`, `144dpi` | table of contents | 21 | 4 | 0 | 3 |
-| `literal-v4`, `300dpi-ocrhighres` | table of contents | 21 | 5 | 1 | 1 |
+| `literal-v4`, `144dpi` | table of contents | 21 | 4 | 0 | 2 |
+| `literal-v4`, `300dpi-ocrhighres` | table of contents | 21 | 5 | 1 | 0 |
 
 - The flags catch letters read for digits in PAGE cells and a symbol read for a revision
   letter; the one false flag is a right reading sharing its REVISION cell with a stray mark.
 - Not caught: a plausible wrong number (a page number still increasing), and a missing
   trailing dot or second letter.
-- Applied to the owner's corrected text itself, the rules flag 3 of 41 REVISION and PAGE
-  cells: a REVISION cell holding two letters, and two page numbers that are lower than in a
-  row above as written on the page. An order flag on a right reading points at the document,
-  not at the reading; in both runs those two cells were misread anyway and flagged as not
-  being page numbers.
+- Applied to the owner's corrected text itself, the rules flag 2 of 41 REVISION and PAGE
+  cells: a REVISION cell holding two letters, and a page number that is lower than in a row
+  above as written on the page. An order flag on a right reading points at the document, not
+  at the reading; in both runs that cell was misread anyway and flagged as not being a page
+  number.
 
 The context line in the vision request was then measured live on 2026-12-12: the measured
 page four times in a row, each profile with `HANDWRITTEN_DOCS_PAGE_PROFILES` off then on
@@ -499,12 +500,15 @@ page four times in a row, each profile with `HANDWRITTEN_DOCS_PAGE_PROFILES` off
   profiles, and a 2 read as a letter. The wording mentions roman numerals, which pulls single
   digits toward them.
 - A wrong reading that now fits the pattern escapes the checks: flags on wrong readings drop
-  from 4 to 2 and from 5 to 4. The extra flags on right readings are the two page numbers that
-  are out of order on the page itself, now read right.
+  from 4 to 2 and from 5 to 4. The flags on right readings are the page number that is out of
+  order on the page itself, now read right, and the two-letter REVISION cell (or, at 300 dpi,
+  a right letter sharing its cell with a stray mark).
 - About 4,000 more prompt tokens a page (about 5%), no change in time. The row "outside the
   table" moving with no change in its requests shows the noise of one run: about one row.
-- DI itself read 59 and 60 rows exactly on this day, against 65 and 63 on 2026-12-10, with the
-  same inputs: DI's output also varies between runs.
+- All scores here are against the reference as corrected on 2026-12-12 (#40). DI read 59 and 60
+  rows exactly in these runs, as in the corrected [Recognition inputs measured](#recognition-inputs-measured);
+  the runs with the context off (54 and 59 vision rows) are within a row of the recorded
+  `literal-v4` runs (55 and 59).
 
 The PAGE wording was then cut to "usually hold a page number" (profile `toc-v2`, no roman
 numerals) and the two runs with the context were repeated (the 144 dpi run met 429s from
@@ -531,8 +535,8 @@ another approved run on the same deployment, stopped after its retries, and was 
   is even on exact rows: two DESCRIPTION rows lost (a symbol dropped from a title in both
   runs with the context, so likely the wording, and a letter read as a digit) against two
   gained.
-- Fewer wrong readings are left to flag; the two flags on right readings are the page
-  numbers that are out of order on the page itself.
+- Fewer wrong readings are left to flag; the two flags on right readings are the same as with
+  the first wording (the out-of-order page number, and a REVISION cell).
 - **Page profiles are on by default** (`toc-v2`): the score does not drop in either profile
   and rises at 144 dpi. One page is a small sample; re-measure on more tables of contents.
 
