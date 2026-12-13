@@ -57,6 +57,25 @@ reads it. Ink centred in a vision reading or a protected box is already a review
 not flagged again; specks, rules and borders are ignored by size. The size limits are
 `ink_spot_*` settings, in display points, so they hold at any render dpi.
 
+`analyze` then runs a **repeated-word check** across all selected pages (`repeats.py`): a word
+one letter away (two letters, from `repeat_long_length` letters) from a spelling that both
+readings agree on in **another** item gets the reason "spelled differently where both readings
+agree elsewhere in the selected pages", with that spelling offered as an alternative. It
+catches a misread a confidence threshold cannot: the wrong reading of a repeated word can be
+the more confident one. Nothing is corrected, and no model request ever sees another reading.
+- Only a spelling both readings agree on counts; a spelling one reader produced is never
+  offered. An item whose vision reading saw nothing, or that the vision pass did not read,
+  confirms nothing.
+- Spellings are compared ignoring letter case (the DI/vision comparison already checks case).
+  Words that differ in a digit (a row number, a date), a singular and its plural (a trailing
+  `s`, `repeat_skip_plural`), and words shorter than `repeat_min_length` are not compared.
+- When both readings got the same word wrong the same way and the right spelling is agreed
+  on elsewhere, both items are flagged, each offered the other's spelling.
+- It compares single words; repeated phrases are not grouped yet.
+
+The report lists each item's alternatives (the vision model's and this check's) under its
+reasons, so the reviewer sees every spelling on offer.
+
 If you edit `text`, refresh the content-bound digest first:
 
 **PowerShell (workstation), repository root:**
@@ -321,27 +340,31 @@ Logs never contain endpoints, tenant IDs, file names or document text.
 #### Recognition inputs measured
 
 One dense scanned handwritten page (84 reference rows: 79 written, 5 blank) was recognized four times with the same prompt and deployment, and each run scored
-against the owner's corrected transcription. A row is exact when DI's words in its box
-match the reference exactly.
+against the owner's corrected transcription (six rows corrected again on 2026-12-12, see the last
+point below; all scores here are against the corrected version). A row is exact when DI's words in
+its box match the reference exactly.
 
 | Render dpi, DI add-ons | Exact rows | Character accuracy | Text on blank rows | Single-letter cells read | Prompt tokens |
 |---|---|---|---|---|---|
-| 144, none (profile `144dpi`, default) | **65/79** | **97.1%** | 1/5 | 0/6 | 10,463 |
-| 200, none | 49/79 | 94.5% | 1/5 | 0/6 | 9,763 |
-| 300, none | 63/79 | 96.6% | 3/5 | 0/6 | 11,474 |
-| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`) | 63/79 | 96.8% | **0/5** | **2/6** | 11,511 |
+| 144, none (profile `144dpi`, default) | 59/79 | 95.9% | 1/5 | 0/6 | 10,463 |
+| 200, none | 45/79 | 93.6% | 1/5 | 0/6 | 9,763 |
+| 300, none | **60/79** | **96.0%** | 3/5 | 0/6 | 11,474 |
+| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`) | **60/79** | **96.0%** | **0/5** | **2/6** | 11,511 |
 
 - 200 dpi is clearly worse, and 300 dpi without the add-on puts the most text on blank areas.
-- 144 dpi and 300 dpi with `ocrHighResolution` differ by two rows, each reading rows the
-  other misses; neither is better everywhere. 144 dpi reads the most rows exactly; 300 dpi
-  with the add-on is the only one that read any of the single-letter cells DI otherwise
-  leaves empty, the only one that put no text on blank areas, and left the fewest table cells
-  empty where the page has writing (4, against 7 at 144 dpi). Both are kept as profiles, with
-  144 dpi as the default, so later changes can be measured with each.
-- Eleven rows are wrong in both: four single-letter cells left empty and the same word-level
+- 300 dpi with `ocrHighResolution` reads one row more than 144 dpi (tied with 300 dpi without
+  the add-on), is the only one that read any of the single-letter cells DI otherwise leaves
+  empty, the only one that put no text on blank areas, and left the fewest table cells empty
+  where the page has writing (4, against 7 at 144 dpi). Each still reads rows the other misses.
+  Both are kept as profiles so later changes can be measured with each; 144 dpi is still the
+  default, and switching it is a separate decision.
+- Seventeen rows are wrong in both: four single-letter cells left empty and the same word-level
   misreads. Changing the image does not fix them; the per-line vision pass (#27) is meant to.
-- The reference was pre-filled from the 144 dpi run, so where a misreading was not noticed it
-  favours that run. One page is a small sample: re-measure on more pages.
+- The reference was pre-filled from the 144 dpi run. On 2026-12-12 six rows that still held that
+  run's misreadings were corrected against the page (a name, a date, two descriptions, and two page
+  numbers checked against the pages they point to, read locally). 144 dpi had been scored right on
+  all six, which is why it led 65 to 63 rows before the correction (#40). One page is a small
+  sample: re-measure on more pages.
 
 #### Vision pass measured
 
@@ -351,26 +374,50 @@ rows where DI and vision read the same, and how many of those are right.
 
 | Prompt, profile | Units | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Vision text on blank rows | Prompt tokens | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| `literal-v2` single request, `144dpi` | 12 proposals | 0/79 | 0/79 | 65/79 | 6 (0) | 0/5 | 10,463 | 16 |
-| `literal-v3`, `144dpi` | 80 | 48/79 | 55/79 | 71/79 | 43 (42) | 3/5 | 79,040 | 169 |
-| `literal-v3`, `300dpi-ocrhighres` | 75 | 50/79 | 58/79 | 69/79 | 45 (44) | 3/5 | 86,850 | 161 |
-| `literal-v4`, `144dpi` | 82 | 53/79 | 58/79 | **72/79** | 47 (46) | 4/5 | 85,936 | 171 |
-| `literal-v4`, `300dpi-ocrhighres` | 82 | **57/79** | **64/79** | 70/79 | **51 (50)** | 3/5 | 99,876 | 173 |
+| `literal-v2` single request, `144dpi` | 12 proposals | 0/79 | 0/79 | 59/79 | 6 (0) | 0/5 | 10,463 | 16 |
+| `literal-v3`, `144dpi` | 80 | 50/79 | 57/79 | 67/79 | 43 (42) | 3/5 | 79,040 | 169 |
+| `literal-v3`, `300dpi-ocrhighres` | 75 | 52/79 | 59/79 | 68/79 | 45 (44) | 3/5 | 86,850 | 161 |
+| `literal-v4`, `144dpi` | 82 | 55/79 | 60/79 | 68/79 | 47 (46) | 4/5 | 85,936 | 171 |
+| `literal-v4`, `300dpi-ocrhighres` | 82 | **59/79** | **65/79** | **69/79** | **51 (50)** | 3/5 | 99,876 | 173 |
 
 - Reading each unit on its own turns the vision model from no usable second reading into one
   that is right on most rows, and fixes rows DI misreads; together, one of the two is right on
-  70 to 72 rows, against 63 to 65 for DI alone.
+  67 to 69 rows, against 59 to 60 for DI alone.
 - Agreement is a strong signal: when DI and vision agree they are right on all rows but one.
   Disagreements go to the reviewer, as every reading does.
 - `literal-v4` (keep letter case, nothing from outside the box, every DI line read) gained 5
   and 7 rows. At 300 dpi with `ocrHighResolution`, DI labels short marks printed; reading every
   line recovered them.
-- Still open: the model still writes some capitals in mixed case (5 to 7 rows), still adds
+- Still open: the model still writes some capitals in mixed case (5 to 6 rows), still adds
   text from just outside the box on a few rows, and reads text in 3 to 4 of the 5 blank rows
   (margin spots near other writing). Single digits remain its weakest point. A stronger model
   (#29) and the band's height are the next things to measure.
 - Each page takes about 3 minutes (paced to 30 requests a minute, no 429 seen) and about
   86,000 to 100,000 prompt tokens, against about 10,500 for the single request.
+
+#### Repeated-word check measured
+
+The same page, reference and `literal-v4` runs, re-analyzed offline (no new service calls) with
+the repeated-word check. A row counts as flagged when a flagged item is centred in its box.
+
+| Profile | Items flagged | Agreed and right rows flagged | Disagreeing rows flagged | Right spelling offered | Agreed but wrong rows caught |
+|---|---|---|---|---|---|
+| `144dpi` | 4 | **0**/46 | 4 | **4** of 4 | 0/1 |
+| `300dpi-ocrhighres` | 7 | **0**/50 | 7 | 4 of 7 | 0/1 |
+
+- No false flag on a row both readings got right, so the check takes no row away from a
+  later acceptance-without-review rule (#33). A first version that offered any close spelling,
+  including one reader's misspelling, flagged 2 to 4 of those rows; offering only spellings
+  both readings agree on removed them.
+- It flags a short acronym that DI misread in one of its occurrences and offers the agreed
+  spelling (three letters: with `repeat_min_length` at 4 it was missed, so the default is 3).
+  On both profiles the one agreed-but-wrong row is not a repeated word, so nothing catches it
+  here.
+- At 300 dpi, both readings read the same word the same wrong way in one item, so that
+  spelling is agreed on too: 3 flagged rows are offered only that wrong spelling, and 2 are
+  offered both. Nothing is chosen; the reviewer decides.
+- The rules (length limits, plural skip, edge punctuation) are fitted to one page: they are
+  settings, and the figures are provisional until more labelled pages are scored (#32).
 
 Use existing authorized resources first and least-privilege DI/OpenAI data-plane roles.
 The opt-in azd composition in [handwriting-azure.md](handwriting-azure.md) prepares

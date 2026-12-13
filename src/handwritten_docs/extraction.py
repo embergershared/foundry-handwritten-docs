@@ -81,6 +81,13 @@ def parse_di(raw: dict[str, Any], geom: Geometry) -> list[Word]:
     return words
 
 
+# Review reasons for an item without a vision reading of its own: such an item confirms nothing
+# in the repeated-word check (repeats.py).
+VISION_EMPTY_REASON = "vision saw no handwriting where Document Intelligence read text"
+VISION_MISSING_REASON = "DI handwriting without vision confirmation"
+NO_VISION_READING_REASONS = (VISION_EMPTY_REASON, VISION_MISSING_REASON)
+
+
 def normalized(text: str) -> str:
     """Only collapse whitespace; do not normalize punctuation, digits, case or units."""
     return " ".join(text.split())
@@ -151,7 +158,7 @@ def reconcile(
             reasons.append("Document Intelligence labels this text printed")
         if proposal.empty:
             # Keep DI's reading as the text: an empty reading must never erase the line.
-            reasons.append("vision saw no handwriting where Document Intelligence read text")
+            reasons.append(VISION_EMPTY_REASON)
         elif normalized(ocr) != normalized(proposal.text):
             reasons.append("DI/vision transcription disagreement")
         if any(words[i].confidence < settings.ocr_threshold for i in indexes):
@@ -196,7 +203,7 @@ def reconcile(
                     text=word.text,
                     kind="unknown",
                     grounded=True,
-                    reasons=["DI handwriting without vision confirmation"],
+                    reasons=[VISION_MISSING_REASON],
                 )
             )
     return result

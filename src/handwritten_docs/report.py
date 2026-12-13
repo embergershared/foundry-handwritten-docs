@@ -166,7 +166,12 @@ def write_report(
                 f"<p>DI: {escape(annotation.ocr_text)}</p>"
                 f"<p>Nearby context: {escape(annotation.context)}</p>"
                 f"<p>{escape('; '.join(reasons + annotation.reasons))}</p>"
-                f'<div class="pair"><figure><img src="assets/{before_name}" alt="Original crop">'
+                + (
+                    f"<p>Alternatives: {escape(' | '.join(annotation.alternatives))}</p>"
+                    if annotation.alternatives
+                    else ""
+                )
+                + f'<div class="pair"><figure><img src="assets/{before_name}" alt="Original crop">'
                 f"<figcaption>Before</figcaption></figure>"
                 f'<figure><img src="assets/{after_name}" alt="Replacement or preserved crop">'
                 f"<figcaption>{'Exported PDF' if actual else 'Preview'} / after</figcaption>"

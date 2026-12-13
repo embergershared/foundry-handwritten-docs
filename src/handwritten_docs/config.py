@@ -36,6 +36,14 @@ class Settings(BaseModel):
     toc_indent_points: float = Field(default=8, gt=0, le=72)
     ocr_threshold: float = Field(default=0.99, ge=0, le=1)
     style_threshold: float = Field(default=0.99, ge=0, le=1)
+    # Repeated-word check (repeats.py): across the selected pages, a word one letter away (two
+    # letters from `repeat_long_length` letters) from a spelling both readings agree on in
+    # another item is flagged, with that spelling offered. Shorter words are not compared.
+    repeat_min_length: int = Field(default=3, ge=1, le=20)
+    repeat_long_length: int = Field(default=8, ge=2, le=40)
+    repeat_max_length: int = Field(default=40, ge=2, le=200)
+    repeat_skip_plural: bool = True
+    repeat_strip_characters: str = ".,;:!?()[]\"'/&-"
     calibration_id: str | None = None
     algorithm: str = "uniform-mask-v1"
     prompt_version: str = "literal-v4"

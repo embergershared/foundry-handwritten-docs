@@ -18,6 +18,7 @@ from .models import (
     VisionResult,
 )
 from .pdf import geometry, open_pdf, render
+from .repeats import flag_repeats
 from .safety import font, mask_region
 from .storage import digest, file_hash, read_json, select_pages, write_json
 
@@ -77,7 +78,7 @@ def analyze(
     if set(mapped) != set(selected) or len(mapped) != len(evidence["pages"]):
         raise ValueError("duplicate or mismatched evidence source pages")
     config_hash = digest([settings, font(settings)[1], runtime_identity()])
-    key = digest([source_hash, digest(evidence), config_hash, selected, "pipeline-v3"])
+    key = digest([source_hash, digest(evidence), config_hash, selected, "pipeline-v4"])
     cache = output / "cache" / f"{key}.json"
     if cache.exists():
         stored = read_json(cache, settings.max_json_bytes)
@@ -155,6 +156,9 @@ def analyze(
         )
         image.close()
         write_json(checkpoint, {"sha256": digest(result_pages[-1]), "page": result_pages[-1]})
+    # Across all selected pages, so after every page (checkpointed ones too) is in; page
+    # checkpoints hold the pages before this check, so it is applied exactly once.
+    flag_repeats((a for page in result_pages for a in page.annotations), settings)
     analysis = Analysis(
         source_sha256=source_hash,
         config_sha256=config_hash,

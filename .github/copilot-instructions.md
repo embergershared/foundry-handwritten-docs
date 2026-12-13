@@ -243,7 +243,10 @@ named profile in `RECOGNITION_PROFILES` (`config.py`, chosen with
 `HANDWRITTEN_DOCS_RECOGNITION_PROFILE`), are part of the page cache key and recorded in the
 evidence provenance; keep them apart from the analysis `Settings.dpi`, which drives export
 masks. Add a profile there rather than a new variable. Ink no DI word
-covers becomes a review item with no text (`ink.py`); it is never filled in.
+covers becomes a review item with no text (`ink.py`); it is never filled in. The
+repeated-word check (`repeats.py`) runs in code, once, after every selected page is analyzed:
+it only adds a reason and alternatives, never changes text, and only offers a spelling both
+readings agree on in another item. Never pass its result, or one reading, to a model request.
 Page-type profiles live in `layout.py` (offline, imported by both stages): a table of contents
 is a titled DI table with a PAGE column header, and readings are placed in its cells by word
 span (missed ink by the cell around its centre). A profile only adds review reasons and rows of
