@@ -337,18 +337,18 @@ its box match the reference exactly.
 
 | Render dpi, DI add-ons | Exact rows | Character accuracy | Text on blank rows | Single-letter cells read | Prompt tokens |
 |---|---|---|---|---|---|
-| 144, none (profile `144dpi`, default) | 59/79 | 95.9% | 1/5 | 0/6 | 10,463 |
+| 144, none (profile `144dpi`) | 59/79 | 95.9% | 1/5 | 0/6 | 10,463 |
 | 200, none | 45/79 | 93.6% | 1/5 | 0/6 | 9,763 |
 | 300, none | **60/79** | **96.0%** | 3/5 | 0/6 | 11,474 |
-| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`) | **60/79** | **96.0%** | **0/5** | **2/6** | 11,511 |
+| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`, default) | **60/79** | **96.0%** | **0/5** | **2/6** | 11,511 |
 
 - 200 dpi is clearly worse, and 300 dpi without the add-on puts the most text on blank areas.
 - 300 dpi with `ocrHighResolution` reads one row more than 144 dpi (tied with 300 dpi without
   the add-on), is the only one that read any of the single-letter cells DI otherwise leaves
   empty, the only one that put no text on blank areas, and left the fewest table cells empty
   where the page has writing (4, against 7 at 144 dpi). Each still reads rows the other misses.
-  Both are kept as profiles so later changes can be measured with each; 144 dpi is still the
-  default, and switching it is a separate decision.
+  Both are kept as profiles so later changes can be measured with each; 300 dpi with the
+  add-on is the default since #43.
 - Seventeen rows are wrong in both: four single-letter cells left empty and the same word-level
   misreads. Changing the image does not fix them; the per-line vision pass (#27) is meant to.
 - The reference was pre-filled from the 144 dpi run. On 2026-12-12 six rows that still held that
