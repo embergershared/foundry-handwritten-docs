@@ -86,14 +86,16 @@ Test-Case 'Model discovery uses nested SKU metadata and real regional quota' {
         -Message 'A retired model cannot be deployed.'
 }
 
-Test-Case 'Both recognition modules disable keys and all network bypasses' {
+Test-Case 'Both recognition modules disable keys and default-deny their firewalls' {
     foreach ($moduleName in @('ai-foundry', 'document-intelligence')) {
         $template = Get-CompiledTemplate -BicepPath (Get-RepoPath "infra/modules/$moduleName/main.bicep")
         $account = @($template.resources | Where-Object type -eq 'Microsoft.CognitiveServices/accounts')[0]
         Assert-Equal -Actual $account.properties.disableLocalAuth -Expected $true -Message 'Keys must be disabled.'
         Assert-Equal -Actual $account.properties.networkAcls.defaultAction -Expected 'Deny' -Message 'No default allow.'
         if ($moduleName -eq 'ai-foundry') {
-            Assert-Equal -Actual $account.properties.networkAcls.bypass -Expected 'None' -Message 'No trusted-service bypass.'
+            Assert-Equal -Actual $account.properties.networkAcls.bypass -Expected "[parameters('networkBypass')]" `
+                -Message 'The bypass comes only from its parameter (default None, tested with the grants).'
+            Assert-Equal -Actual $template.parameters.networkBypass.allowedValues.Count -Expected 2 -Message 'None or AzureServices only.'
         }
         else {
             Assert-True -Condition ($null -eq $account.properties.networkAcls.PSObject.Properties['bypass']) `
@@ -109,7 +111,16 @@ Test-Case 'Both recognition modules disable keys and all network bypasses' {
 Test-Case 'Foundry project and inference grants use distinct scopes' {
     $template = Get-CompiledTemplate -BicepPath (Get-RepoPath 'infra/modules/ai-foundry/main.bicep')
     $roles = @($template.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments')
-    Assert-Equal -Actual $roles.Count -Expected 2 -Message 'Separate project and account grants.'
+    Assert-Equal -Actual $roles.Count -Expected 4 -Message 'Project, OpenAI, model-inference and service grants.'
+    $modelInference = @($roles | Where-Object { $_.properties.roleDefinitionId -match 'a97b65f3' })
+    Assert-Equal -Actual $modelInference.Count -Expected 2 -Message 'Cognitive Services User for operators and for the Search identity.'
+    foreach ($grant in $modelInference) {
+        Assert-NotMatch -Actual $grant.scope -Pattern 'projects' -Message 'Model inference is account-scoped.'
+        Assert-Match -Actual ([string] $grant.copy.count) -Pattern 'grantModelInference|serviceInferencePrincipalIds' `
+            -Message 'Model-inference grants exist only when knowledge search asks for them.'
+    }
+    Assert-Equal -Actual $template.parameters.networkBypass.defaultValue -Expected 'None' `
+        -Message 'Foundry keeps no bypass unless knowledge search turns it on.'
     $inference = @($roles | Where-Object { $_.properties.roleDefinitionId -match '5e0bd9bd' })[0]
     $project = @($roles | Where-Object { $_.properties.roleDefinitionId -match '53ca6127' })[0]
     Assert-NotMatch -Actual $inference.scope -Pattern 'projects' -Message 'Inference scope is the account.'
@@ -127,9 +138,115 @@ Test-Case 'Recognition services remain opt-in in every existing profile' {
         Assert-Equal -Actual $flags.deployAiFoundry -Expected $false -Message 'Foundry is not a profile default.'
         Assert-Equal -Actual $flags.deployDocumentIntelligence -Expected $false -Message 'DI is not a profile default.'
     }
+    foreach ($profileName in @('core', 'private', 'full')) {
+        $flags = Get-ProfileFeatureFlags -Template $template -ProfileName $profileName
+        Assert-Equal -Actual $flags.deployAiSearch -Expected $false -Message 'Search is not a profile default.'
+        Assert-Equal -Actual $flags.deployEmbedding -Expected $false -Message 'The embedding deployment is not a profile default.'
+    }
     $flags = Get-ProfileFeatureFlags -Template $template -ProfileName core -Overrides @{ aiFoundry = $true; documentIntelligence = $true }
     Assert-Equal -Actual $flags.deployAiFoundry -Expected $true -Message 'Explicit Foundry opt-in.'
     Assert-Equal -Actual $flags.deployDocumentIntelligence -Expected $true -Message 'Explicit DI opt-in.'
+    Assert-Equal -Actual $flags.deployEmbedding -Expected $false -Message 'Recognition alone adds no embedding deployment.'
+    $flags = Get-ProfileFeatureFlags -Template $template -ProfileName core -Overrides @{ aiFoundry = $true; aiSearch = $true }
+    Assert-Equal -Actual $flags.deployAiSearch -Expected $true -Message 'Explicit Search opt-in.'
+    Assert-Equal -Actual $flags.deployEmbedding -Expected $true -Message 'Search with Foundry adds the embedding deployment.'
+    $flags = Get-ProfileFeatureFlags -Template $template -ProfileName core -Overrides @{ aiSearch = $true }
+    Assert-Equal -Actual $flags.deployEmbedding -Expected $false -Message 'No embedding deployment without its Foundry account.'
     $composition = Get-Content -Raw (Get-RepoPath 'infra/main.bicep')
-    Assert-Match -Actual $composition -Pattern "sku: 'Standard'" -Message 'Composition never defaults to a global deployment.'
+    Assert-Match -Actual $composition -Pattern "sku: 'Standard'" -Message 'The vision deployment stays regional.'
+    $globalSkus = [regex]::Matches($composition, "sku: 'GlobalStandard'").Count
+    Assert-Equal -Actual $globalSkus -Expected 1 -Message 'The embedding deployment is the one Global Standard exception.'
+}
+
+function New-TestSearchSettings {
+    return Get-KnowledgeSearchSettings -ReadValue { param($name) '' }
+}
+
+function New-TestEmbeddingEvidence {
+    return @{
+        Models = @([pscustomobject] @{
+            kind = 'AIServices'
+            model = [pscustomobject] @{
+                name = 'Cohere-Embed-V5-Pro'; version = '1'; lifecycleStatus = 'GenerallyAvailable'
+                deprecation = [pscustomobject] @{ inference = $null }
+                skus = @([pscustomobject] @{
+                    name = 'GlobalStandard'; usageName = 'AIServices.GlobalStandard.Cohere-Embed-V5-Pro'
+                    capacity = [pscustomobject] @{ minimum = $null; maximum = 1000000; step = $null }
+                })
+            }
+        })
+        Usage = @([pscustomobject] @{
+            name = [pscustomobject] @{ value = 'AIServices.GlobalStandard.Cohere-Embed-V5-Pro' }
+            limit = 1000; currentValue = 0
+        })
+    }
+}
+
+Test-Case 'Knowledge search settings need Foundry, a pinned model and a positive capacity' {
+    $settings = New-TestSearchSettings
+    Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true
+    Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $false } `
+        -Message 'Search cannot run without the Foundry account that holds its embeddings.'
+    foreach ($bad in @('latest', '', 'v1')) {
+        $settings = New-TestSearchSettings
+        $settings.AZURE_EMBEDDING_MODEL_VERSION = $bad
+        Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
+            -Message 'The embedding model version must be pinned.'
+    }
+    foreach ($bad in @('0', '-1', 'many')) {
+        $settings = New-TestSearchSettings
+        $settings.AZURE_EMBEDDING_CAPACITY = $bad
+        Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
+            -Message 'Embedding capacity must be a positive integer.'
+    }
+    $settings = New-TestSearchSettings
+    $settings.AZURE_SEARCH_SKU = 'free'
+    Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
+        -Message 'The free tier has no managed identity or Entra data-plane roles.'
+}
+
+Test-Case 'Embedding quota check accepts only the approved Global Standard SKU' {
+    $settings = New-TestSearchSettings
+    $evidence = New-TestEmbeddingEvidence
+    Assert-EmbeddingModelQuota -Settings $settings @evidence
+    $evidence.Usage[0].currentValue = 950
+    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence } `
+        -Message 'Insufficient quota must stop deployment.'
+    $evidence = New-TestEmbeddingEvidence
+    $evidence.Models[0].model.skus[0].name = 'DataZoneStandard'
+    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence } `
+        -Message 'Only the approved SKU is accepted.'
+    $evidence = New-TestEmbeddingEvidence
+    $evidence.Models[0].model.deprecation.inference = '2020-01-01T00:00:00Z'
+    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence } `
+        -Message 'A retired embedding model cannot be deployed.'
+}
+
+Test-Case 'Search disables keys, sits in an enforced perimeter and logs only metrics' {
+    $template = Get-CompiledTemplate -BicepPath (Get-RepoPath 'infra/modules/ai-search/main.bicep')
+    $search = @($template.resources | Where-Object type -eq 'Microsoft.Search/searchServices')[0]
+    Assert-Equal -Actual $search.properties.disableLocalAuth -Expected $true -Message 'Keys must be disabled.'
+    Assert-True -Condition ($null -eq $search.properties.PSObject.Properties['authOptions']) `
+        -Message 'authOptions cannot be combined with disabled keys.'
+    Assert-Equal -Actual $search.identity.type -Expected 'SystemAssigned' -Message 'Search calls Foundry with its own identity.'
+    Assert-Equal -Actual $search.properties.networkRuleSet.bypass -Expected 'None' -Message 'No trusted-service bypass on Search.'
+    Assert-Match -Actual $search.properties.publicNetworkAccess -Pattern 'SecuredByPerimeter' `
+        -Message 'Public access, when approved, is decided by the perimeter.'
+    Assert-Equal -Actual $template.parameters.publicNetworkAccess.defaultValue -Expected 'Disabled' -Message 'Closed by default.'
+    $association = @($template.resources | Where-Object type -eq 'Microsoft.Network/networkSecurityPerimeters/resourceAssociations')[0]
+    Assert-Equal -Actual $association.properties.accessMode -Expected 'Enforced' -Message 'Learning mode would admit everything.'
+    $rules = @($template.resources | Where-Object type -eq 'Microsoft.Network/networkSecurityPerimeters/profiles/accessRules')
+    Assert-Equal -Actual $rules.Count -Expected 2 -Message 'Only the workstation and agent-subscription rules.'
+    foreach ($rule in $rules) {
+        Assert-Equal -Actual $rule.properties.direction -Expected 'Inbound' -Message 'No outbound rules.'
+    }
+    $workstation = @($rules | Where-Object { $null -ne $_.properties.PSObject.Properties['addressPrefixes'] })[0]
+    Assert-Match -Actual ([string] $workstation.properties.addressPrefixes[0]) -Pattern "\{0\}/32.*allowedClientIpv4" `
+        -Message 'The workstation rule admits one address.'
+    Assert-Match -Actual ([string] $workstation.condition) -Pattern 'allowedClientIpv4' -Message 'No rule without an address.'
+    $roles = @($template.resources | Where-Object type -eq 'Microsoft.Authorization/roleAssignments')
+    Assert-Equal -Actual $roles.Count -Expected 1 -Message 'One looped operator grant.'
+    $metrics = @($template.resources | Where-Object type -eq 'Microsoft.Insights/diagnosticSettings')[0]
+    Assert-Equal -Actual $metrics.properties.metrics[0].category -Expected 'AllMetrics' -Message 'Only metrics.'
+    Assert-Equal -Actual $metrics.properties.logs.Count -Expected 0 -Message 'No query or document logs.'
 }

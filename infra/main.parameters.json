@@ -49,6 +49,21 @@
     },
     "visionCapacity": {
       "value": "${AZURE_VISION_CAPACITY=50}"
+    },
+    "embeddingDeploymentName": {
+      "value": "${AZURE_EMBEDDING_DEPLOYMENT=knowledge-embedding}"
+    },
+    "embeddingModel": {
+      "value": "${AZURE_EMBEDDING_MODEL=Cohere-Embed-V5-Pro}"
+    },
+    "embeddingModelVersion": {
+      "value": "${AZURE_EMBEDDING_MODEL_VERSION=1}"
+    },
+    "embeddingCapacity": {
+      "value": "${AZURE_EMBEDDING_CAPACITY=100}"
+    },
+    "searchSku": {
+      "value": "${AZURE_SEARCH_SKU=basic}"
     }
   }
 }

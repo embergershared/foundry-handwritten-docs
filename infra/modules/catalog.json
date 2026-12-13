@@ -41,6 +41,42 @@
       }
     },
     {
+      "name": "ai-search",
+      "displayName": "Azure AI Search",
+      "description": "Basic search service with Entra-only data plane, default-deny single workstation IP access with no bypass, scoped operator roles and metrics-only diagnostics.",
+      "kind": "resource",
+      "abbreviation": "srch",
+      "additionalAbbreviations": [],
+      "featureFlag": "aiSearch",
+      "profiles": [
+        "core",
+        "full",
+        "private"
+      ],
+      "providers": [
+        "Microsoft.Authorization",
+        "Microsoft.Insights",
+        "Microsoft.Search"
+      ],
+      "nameRule": "global",
+      "path": "infra/modules/ai-search/main.bicep",
+      "privateEndpoints": [],
+      "roles": [
+        {
+          "name": "Search Service Contributor",
+          "id": "7ca78c08-252a-4471-8644-bb5ff32d4ba0"
+        },
+        {
+          "name": "Search Index Data Contributor",
+          "id": "8ebe5a00-799e-43f5-93ac-243d3dce84a7"
+        }
+      ],
+      "preflight": {
+        "checks": [],
+        "requiresOperatorPrincipals": true
+      }
+    },
+    {
       "name": "bastion",
       "displayName": "Azure Bastion",
       "description": "Standard SKU Azure Bastion with native client tunneling, providing browser and RDP/SSH access to jumpboxes without public IP addresses on the virtual machines.",
