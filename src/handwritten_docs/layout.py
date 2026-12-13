@@ -18,7 +18,7 @@ from .extraction import polygon_box
 from .models import Annotation, Box, Geometry, Word
 
 # Part of the recognize page key and of every page layout, so a change re-reads and re-checks.
-PROFILE_VERSION = "toc-v1"
+PROFILE_VERSION = "toc-v2"
 TABLE_OF_CONTENTS = "table_of_contents"
 Role = Literal["description", "revision", "page"]
 
@@ -51,7 +51,7 @@ HINTS: dict[Role, str] = {
     ),
     "page": (
         "The item is in the PAGE column of a table of contents, where cells usually hold a page "
-        "number, a page number with a letter, or roman numerals." + _HINT_END
+        "number." + _HINT_END
     ),
 }
 

@@ -297,9 +297,9 @@ The vision pass (prompt `literal-v4`):
   reading order) names a table of contents, over a DI table whose header row has a PAGE
   column, is a table of contents. Each unit is placed in its table row and column from DI's
   own cells: by word span, or for missed ink by the cell around its centre; a unit across two
-  cells, in the header or outside the table gets no place. With
-  `HANDWRITTEN_DOCS_PAGE_PROFILES=on` (off by default until measured), a placed unit's
-  request carries one more text part, `context:`, saying which column it is in and what such
+  cells, in the header or outside the table gets no place. With page profiles on (the
+  default, on measured evidence; `HANDWRITTEN_DOCS_PAGE_PROFILES=off` turns them off), a
+  placed unit's request carries one more text part, `context:`, saying which column it is in and what such
   cells usually hold, from a fixed wording (never DI's text), ending with the instruction to
   transcribe exactly what is in the rectangle even when it does not look like that. Off,
   the request is unchanged. The switch and the profile version are recorded in
@@ -458,7 +458,36 @@ page four times in a row, each profile with `HANDWRITTEN_DOCS_PAGE_PROFILES` off
   table" moving with no change in its requests shows the noise of one run: about one row.
 - DI itself read 59 and 60 rows exactly on this day, against 65 and 63 on 2026-12-10, with the
   same inputs: DI's output also varies between runs.
-- The switch stays off by default: the gain is small and comes with a loss the wording causes.
+
+The PAGE wording was then cut to "usually hold a page number" (profile `toc-v2`, no roman
+numerals) and the two runs with the context were repeated (the 144 dpi run met 429s from
+another approved run on the same deployment, stopped after its retries, and was resumed:
+27 answers reused, the other 55 sent):
+
+| Profile, page profiles | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Flags on wrong / right readings | Prompt tokens |
+|---|---|---|---|---|---|---|
+| `144dpi`, off | 54/79 | 59/79 | 68/79 | 46 (45) | 4 / 0 | 85,936 |
+| `144dpi`, on, `toc-v2` | **60/79** | **63/79** | **70/79** | **49 (49)** | 1 / 2 | 89,614 |
+| `300dpi-ocrhighres`, off | 59/79 | **65/79** | **69/79** | 50 (50) | 5 / 1 | 99,876 |
+| `300dpi-ocrhighres`, on, `toc-v2` | 59/79 | 64/79 | 67/79 | **52 (52)** | 3 / 2 | 103,674 |
+
+| Column (rows) | `144dpi` wrong→right / right→wrong | `300dpi-ocrhighres` wrong→right / right→wrong |
+|---|---|---|
+| DESCRIPTION (21) | 3 / 0 | 1 / 2 |
+| REVISION (20) | 1 / 0 | 0 / 0 |
+| PAGE (21) | 2 / 0 | 1 / 0 |
+| Outside the table, no context (17) | 0 / 0 | 0 / 0 |
+
+- The PAGE column no longer loses rows: single digits stay digits, and a page number with a
+  letter is now read right at 144 dpi.
+- At 144 dpi, the default profile, the context gains 6 exact rows and loses none. At 300 dpi it
+  is even on exact rows: two DESCRIPTION rows lost (a symbol dropped from a title in both
+  runs with the context, so likely the wording, and a letter read as a digit) against two
+  gained.
+- Fewer wrong readings are left to flag; the two flags on right readings are the page
+  numbers that are out of order on the page itself.
+- **Page profiles are on by default** (`toc-v2`): the score does not drop in either profile
+  and rises at 144 dpi. One page is a small sample; re-measure on more tables of contents.
 
 
 ## Validation and empirical limitations

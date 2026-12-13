@@ -91,8 +91,9 @@ class ServiceSettings(BaseModel):
     render_dpi: int = Field(ge=72, le=300)
     di_features: tuple[Literal["ocrHighResolution", "formulas"], ...]
     # Page-type profiles (layout.py): a unit in a known page layout (a table of contents) gets a
-    # context line saying which column it is in. Off until measured on the measured page (#36).
-    page_profiles: bool = False
+    # context line saying which column it is in. On by default on measured evidence (#36,
+    # docs/handwriting-poc.md, "Page-type profiles measured"); HANDWRITTEN_DOCS_PAGE_PROFILES=off.
+    page_profiles: bool = True
 
     @model_validator(mode="before")
     @classmethod

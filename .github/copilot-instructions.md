@@ -248,7 +248,7 @@ Page-type profiles live in `layout.py` (offline, imported by both stages): a tab
 is a titled DI table with a PAGE column header, and readings are placed in its cells by word
 span (missed ink by the cell around its centre). A profile only adds review reasons and rows of
 annotation IDs; it never changes a reading. The request context it adds is a fixed wording,
-never DI text, behind `HANDWRITTEN_DOCS_PAGE_PROFILES` (off by default until measured), and is
+never DI text, behind `HANDWRITTEN_DOCS_PAGE_PROFILES` (on by default, on measured evidence), and is
 part of the unit key; with it off the request is unchanged. Changing a rule or the wording
 bumps `PROFILE_VERSION`.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as

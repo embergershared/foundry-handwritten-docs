@@ -29,6 +29,7 @@ from handwritten_docs.config import (
     load_service_settings,
 )
 from handwritten_docs.demo import generate
+from handwritten_docs.layout import PROFILE_VERSION
 from handwritten_docs.pipeline import analyze
 from handwritten_docs.recognize import (
     SDK_LOGGERS,
@@ -296,8 +297,8 @@ def test_the_default_profile_is_144_dpi_without_add_ons(demo: tuple, tmp_path: P
         "profile": "144dpi",
         "render_dpi": 144,
         "di_features": [],
-        "page_profiles": False,
-        "profile_version": None,
+        "page_profiles": True,
+        "profile_version": PROFILE_VERSION,
     }
 
 
@@ -311,8 +312,8 @@ def test_high_resolution_profile_reaches_the_services(demo: tuple, tmp_path: Pat
         "profile": "300dpi-ocrhighres",
         "render_dpi": 300,
         "di_features": ["ocrHighResolution"],
-        "page_profiles": False,
-        "profile_version": None,
+        "page_profiles": True,
+        "profile_version": PROFILE_VERSION,
     }
     # The analysis raster keeps its own dpi; DI coordinates scale by page size, and the
     # missed-ink spot found at 300 dpi still matches the one found at 144.
@@ -501,7 +502,7 @@ def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPa
         load_service_settings()
     monkeypatch.delenv(variable)
     switch = SERVICE_OPTIONS["page_profiles"]
-    assert load_service_settings().page_profiles is False
+    assert load_service_settings().page_profiles is True
     monkeypatch.setenv(switch, " ON ")
     assert load_service_settings().page_profiles is True
     monkeypatch.setenv(switch, "off")
@@ -636,8 +637,7 @@ def contexts(fakes: Fakes) -> dict[str, str]:
 def test_page_profiles_tell_table_units_their_column(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     table_of_contents(fakes)
-    service = ServiceSettings(**TARGETS, page_profiles=True)
-    evidence = run(source, tmp_path / "on", fakes, service=service)
+    evidence = run(source, tmp_path / "on", fakes)
     found = contexts(fakes)
     assert set(found) == {"L002", "L003"}
     assert "DESCRIPTION column" in found["L002"] and "PAGE column" in found["L003"]
@@ -650,7 +650,8 @@ def test_page_profiles_tell_table_units_their_column(demo: tuple, tmp_path: Path
 def test_page_profiles_off_sends_no_context(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     table_of_contents(fakes)
-    evidence = run(source, tmp_path / "off", fakes)
+    service = ServiceSettings(**TARGETS, page_profiles=False)
+    evidence = run(source, tmp_path / "off", fakes, service=service)
     assert contexts(fakes) == {}
     assert evidence["provenance"]["recognition"]["page_profiles"] is False
     assert evidence["pages"][0]["vision"]["usage"]["context_units"] == 0
@@ -662,5 +663,5 @@ def test_switching_page_profiles_never_reuses_a_result(demo: tuple, tmp_path: Pa
     run(source, tmp_path / "run", fakes)
     with pytest.raises(ValueError, match="another request"):
         run(
-            source, tmp_path / "run", fakes, service=ServiceSettings(**TARGETS, page_profiles=True)
+            source, tmp_path / "run", fakes, service=ServiceSettings(**TARGETS, page_profiles=False)
         )
