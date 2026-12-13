@@ -244,6 +244,13 @@ named profile in `RECOGNITION_PROFILES` (`config.py`, chosen with
 evidence provenance; keep them apart from the analysis `Settings.dpi`, which drives export
 masks. Add a profile there rather than a new variable. Ink no DI word
 covers becomes a review item with no text (`ink.py`); it is never filled in.
+Page-type profiles live in `layout.py` (offline, imported by both stages): a table of contents
+is a titled DI table with a PAGE column header, and readings are placed in its cells by word
+span (missed ink by the cell around its centre). A profile only adds review reasons and rows of
+annotation IDs; it never changes a reading. The request context it adds is a fixed wording,
+never DI text, behind `HANDWRITTEN_DOCS_PAGE_PROFILES` (off by default until measured), and is
+part of the unit key; with it off the request is unchanged. Changing a rule or the wording
+bumps `PROFILE_VERSION`.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as
 information, not as a constraint. Change recognition defaults only on measured evidence;
 the profiles' scores are in `docs/handwriting-poc.md` ("Recognition inputs measured").

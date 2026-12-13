@@ -293,10 +293,22 @@ The vision pass (prompt `literal-v4`):
   `local_review`. Handwriting that DI did not read and that is too large for the missed-ink
   detector (`ink_spot_max_*`) is not read by the model either.
 - `max_units_per_page` (150) stops a page with more units before any vision request.
+- **Page-type profiles** (`layout.py`, #35). A page whose title (before the table in DI's
+  reading order) names a table of contents, over a DI table whose header row has a PAGE
+  column, is a table of contents. Each unit is placed in its table row and column from DI's
+  own cells: by word span, or for missed ink by the cell around its centre; a unit across two
+  cells, in the header or outside the table gets no place. With
+  `HANDWRITTEN_DOCS_PAGE_PROFILES=on` (off by default until measured), a placed unit's
+  request carries one more text part, `context:`, saying which column it is in and what such
+  cells usually hold, from a fixed wording (never DI's text), ending with the instruction to
+  transcribe exactly what is in the rectangle even when it does not look like that. Off,
+  the request is unchanged. The switch and the profile version are recorded in
+  `provenance.recognition` and are part of the page and unit keys; `usage.context_units`
+  counts the units that got a context.
 
 Each completed page is saved under `<output>\recognition\` and reused on a rerun without
 any service call; a different page image, render dpi, DI add-ons, prompt, deployment, API
-version or unit setting needs a new output directory. DI's result and each unit's answer
+version, unit setting or page-profile switch needs a new output directory. DI's result and each unit's answer
 are saved as they arrive (`page-<n>-di.json`, `page-<n>-units\`), so a rerun after a failed
 unit sends only the units still missing. A page with any unit unanswered is not saved as
 complete and no `evidence.json` is written. A unit whose outcome is unknown (connection
@@ -384,6 +396,37 @@ vision deployment needs more than 10 capacity units). DI found 172 handwritten w
 the vision model returned only 30 words in 12 short proposals, none agreeing with DI, so
 every word stayed pending review. That single request is replaced by the per-unit pass
 above (`literal-v4`); service-side retention remains unverified.
+
+#### Page-type profiles measured
+
+The `analyze` stage applies the table-of-contents profile whatever the recognize switch: it
+puts the readings back together as rows in `analysis.json` (`pages[].layout`: the page type,
+the profile version, and per DI table row its indent level and the annotation IDs of its
+DESCRIPTION, REVISION and PAGE cells, so a reviewer's correction is what the row shows), and
+adds a review reason to a reading that breaks its column's rule: a REVISION cell that is not
+one letter, more than one reading in one REVISION cell, a PAGE cell that is not a page number
+(digits with an optional letter, roman numerals, a list of those, an optional trailing dot),
+or a page number lower than in a row above. `N/A` is allowed in both. A flag never changes the
+text; any reason already keeps a reading from automatic replacement.
+
+On the measured page, applied to the two `literal-v4` runs above (no new service call):
+
+| Run | Page type found | Rows | Flags on wrong readings | Flags on right readings | Wrong REVISION/PAGE readings not flagged |
+|---|---|---|---|---|---|
+| `literal-v4`, `144dpi` | table of contents | 21 | 4 | 0 | 3 |
+| `literal-v4`, `300dpi-ocrhighres` | table of contents | 21 | 5 | 1 | 1 |
+
+- The flags catch letters read for digits in PAGE cells and a symbol read for a revision
+  letter; the one false flag is a right reading sharing its REVISION cell with a stray mark.
+- Not caught: a plausible wrong number (a page number still increasing), and a missing
+  trailing dot or second letter.
+- Applied to the owner's corrected text itself, the rules flag 3 of 41 REVISION and PAGE
+  cells: a REVISION cell holding two letters, and two page numbers that are lower than in a
+  row above as written on the page. An order flag on a right reading points at the document,
+  not at the reading; in both runs those two cells were misread anyway and flagged as not
+  being page numbers.
+- The context line in the vision request (`HANDWRITTEN_DOCS_PAGE_PROFILES=on`) needs live
+  runs on the measured page before it can be kept on; until then it stays off.
 
 ## Validation and empirical limitations
 
