@@ -188,6 +188,11 @@ class Review(Record):
         return self
 
 
+# The reason a vision reading carries when the model sees marks it cannot read: such a reading
+# has no text, fills nothing in and keeps what was there (DI's text, or the missed-ink flag).
+UNREADABLE = "vision saw marks it could not read"
+
+
 class Proposal(Record):
     """One vision reading of one unit, bound to the DI words it covers by index.
 

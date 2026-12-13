@@ -83,11 +83,15 @@ UNSUPPORTED = {
 }
 
 
+# A reading the adapter must refuse: EMPTY, yet with text.
+CONTRADICTORY = "contradictory"
+
+
 def completion(unit_id: str, text: str) -> SimpleNamespace:
     parsed = UnitResponse(
         unit_id=unit_id,
         status="complete",
-        empty=not text,
+        empty=not text or text == CONTRADICTORY,
         text=text,
         kind="text" if text else "unknown",
         uncertainty=[],
@@ -410,7 +414,7 @@ def test_an_ambiguous_unit_stops_the_page_and_a_rerun_resumes_only_missing_units
 def test_known_vision_failure_allows_a_deliberate_rerun(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     output = tmp_path / "recognized"
-    fakes.readings["L002"] = " "  # an answer with neither text nor EMPTY is rejected
+    fakes.readings["L002"] = CONTRADICTORY  # EMPTY with text is rejected
     with pytest.raises(ValueError):
         run(source, output, fakes)
     assert not list((output / "recognition" / "page-1-units").glob("*-submission.json"))

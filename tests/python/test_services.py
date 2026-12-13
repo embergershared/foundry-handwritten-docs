@@ -10,6 +10,7 @@ import pytest
 from azure.core.exceptions import ServiceRequestError
 from openai import RateLimitError
 
+from handwritten_docs.models import UNREADABLE
 from handwritten_docs.services import (
     Authorization,
     DocumentIntelligence,
@@ -150,13 +151,19 @@ def test_an_empty_answer_counts_as_read() -> None:
     [
         ({"unit_id": "L002"}, "another unit"),
         ({"empty": True}, "inconsistent"),
-        ({"text": " "}, "inconsistent"),
         ({"status": "refused"}, "no complete"),
     ],
 )
 def test_a_wrong_or_inconsistent_answer_is_rejected(changes: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         asyncio.run(vision(AsyncMock(return_value=answer(**changes))).read("L001", b"band"))
+
+
+def test_marks_the_model_cannot_read_are_recorded_with_no_text() -> None:
+    # Not empty and no text: the model sees something it cannot read (seen live on blank spots).
+    reading = asyncio.run(vision(AsyncMock(return_value=answer(text=" "))).read("L001", b"band"))
+    assert (reading.empty, reading.text) == (True, "")
+    assert reading.uncertainty == [UNREADABLE]
 
 
 @pytest.mark.parametrize("reason,refusal", [("length", None), ("stop", "refused")])

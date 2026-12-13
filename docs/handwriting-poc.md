@@ -298,8 +298,10 @@ The vision pass (prompt `literal-v4`):
   told to transcribe only the writing inside the rectangle, literally, keeping letter case
   as written, and never to add text from around it; a single character is a valid answer,
   and `empty` means nothing is written there. DI's text is never sent,
-  so the two readings stay independent. The answer must echo the unit ID, and `empty` must
-  match an empty text, or the unit fails. The earlier single request carrying the overview
+  so the two readings stay independent. The answer must echo the unit ID, or the unit fails;
+  so does `empty` with text. Not `empty` with no text means the model sees marks it cannot
+  read: it is recorded as a reading with no text and the reason "vision saw marks it could
+  not read", so DI's text (or the missed-ink flag) stays for review and nothing is filled in. The earlier single request carrying the overview
   and every crop answered for a sample and skipped most of a dense page, which is why each
   unit gets its own request.
 - **Pacing.** Requests are spaced evenly at `vision_requests_per_minute` (30): Azure counts

@@ -15,7 +15,7 @@ from azure.core.exceptions import HttpResponseError, ServiceRequestError
 from openai import AsyncAzureOpenAI, AsyncOpenAI, RateLimitError
 from pydantic import Field
 
-from .models import Record
+from .models import UNREADABLE, Record
 from .storage import digest, read_json, write_json
 
 LOGGER = logging.getLogger(__name__)
@@ -259,13 +259,16 @@ class FoundryVision:
             raise ValueError("vision returned no complete structured transcription")
         if parsed.unit_id != unit_id:
             raise ValueError("vision answered for another unit")
-        if parsed.empty == bool(parsed.text.strip()):
-            raise ValueError("vision reading is inconsistent: empty with text, or no text")
+        if parsed.empty and parsed.text.strip():
+            raise ValueError("vision reading is inconsistent: empty with text")
+        # Not empty but no text: the model sees marks it cannot read. Recorded as a reading with
+        # no text and that reason, so nothing is filled in and what was there stays for review.
+        unreadable = not parsed.empty and not parsed.text.strip()
         return UnitReading(
-            empty=parsed.empty,
-            text=parsed.text,
+            empty=parsed.empty or unreadable,
+            text="" if unreadable else parsed.text,
             kind=parsed.kind,
-            uncertainty=parsed.uncertainty,
+            uncertainty=[*parsed.uncertainty, UNREADABLE] if unreadable else parsed.uncertainty,
             alternatives=parsed.alternatives,
             model=completion.model,
             usage=completion.usage.model_dump() if completion.usage else {},

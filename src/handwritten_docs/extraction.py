@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from .config import Settings
-from .models import Annotation, Box, Geometry, VisionResult, Word
+from .models import UNREADABLE, Annotation, Box, Geometry, VisionResult, Word
 from .storage import digest
 
 
@@ -150,8 +150,10 @@ def reconcile(
         elif not grounded:
             reasons.append("Document Intelligence labels this text printed")
         if proposal.empty:
-            # Keep DI's reading as the text: an empty reading must never erase the line.
-            reasons.append("vision saw no handwriting where Document Intelligence read text")
+            # Keep DI's reading as the text: an empty reading must never erase the line. An
+            # unreadable reading already carries its own reason.
+            if UNREADABLE not in proposal.uncertainty:
+                reasons.append("vision saw no handwriting where Document Intelligence read text")
         elif normalized(ocr) != normalized(proposal.text):
             reasons.append("DI/vision transcription disagreement")
         if any(words[i].confidence < settings.ocr_threshold for i in indexes):

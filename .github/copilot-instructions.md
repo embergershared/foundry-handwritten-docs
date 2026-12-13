@@ -233,7 +233,7 @@ its handwriting label, and each missed-ink spot) is read in its own request, and
 finished only when every unit has an answer (EMPTY counts). Never add a setting that turns
 it off, and never describe it as optional. DI text is never sent to the model. A reading is
 bound to DI words by `word_indexes`, never by box overlap; boxes come from code, not the
-model. An EMPTY reading never replaces DI's text, and a reading of words DI labels printed
+model. An EMPTY or unreadable reading (`models.UNREADABLE`) never replaces DI's text, and a reading of words DI labels printed
 is review-only. The per-unit loop is a documented
 exception to the grouped-requests rule (comment in `recognize.py`); keep requests paced and
 a 429 retry bounded, and never resend a unit whose outcome is unknown.
