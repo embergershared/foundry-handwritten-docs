@@ -408,9 +408,31 @@ above (`literal-v4`); service-side retention remains unverified.
 
 #### Vision models compared
 
-Not measured yet: the comparison deployments are not provisioned. Each candidate is first run
-on one profile against the same page and reference, then the best on both; the default changes
-only on measured evidence, and a gap of a few rows on one page is within noise.
+The same page, prompt `literal-v4`, units and bands, profile `300dpi-ocrhighres`, scored
+against the owner's reference as corrected on 2026-12-12 (GPT-4.1's run is re-scored against it,
+so its figures differ slightly from the table above). DI reads 60 of 79 rows exactly in each run.
+
+| Vision model | Vision rows exact | Ignoring case | Vision characters | DI or vision exact | Agree (right) | Vision text on blank rows | Prompt / completion tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| `gpt-4.1` (default) | 59/79 | 64/79 | 77.8% | 69/79 | 51 (50) | 3/5 | 99,876 / 2,978 | 173 |
+| `gpt-6-astra` | 64/79 | 65/79 | 90.1% | 71/79 | 55 (53) | 3/5 | 68,232 / 8,998 | resumed |
+| `gpt-6.2-astra` | 64/79 | 66/79 | 93.8% | 73/79 | 53 (51) | 3/5 | 60,854 / 3,540 | resumed |
+| **`gpt-6.2-sol`** | **70/79** | **70/79** | **98.2%** | **73/79** | **58 (57)** | **1/5** | 60,854 / 4,169 | 180 |
+| `gpt-6.1-sol` | incomplete | | | | | | | |
+
+- GPT-6.2 Sol reads 11 more rows exactly than GPT-4.1 on the same inputs, keeps letter case
+  (no row differs only by case), and writes text on 1 of the 5 blank rows instead of 3. Most
+  of its 9 misses are punctuation or spacing (a dash for a dot, `1/2` for `½`, spaces around a
+  dash); one is a two-digit number, one a single small letter it left unread.
+- Reasoning models answer a blank margin spot inconsistently now and then (`empty` with text,
+  or no text and not `empty`): the reading is refused, never saved, and a rerun into the same
+  folder resends only the units still missing. GPT-6 Astra and GPT-6.2 Astra completed on
+  the second run; GPT-6.1 Sol answered the first blank spot that way three times in a row and
+  is left incomplete (76 of 82 units).
+- The GPT-6 models need about 40% fewer prompt tokens for the same images; their completions
+  include some hidden reasoning (GPT-6 Astra the most). "Resumed" runs were finished in two
+  sittings, so their time is not comparable.
+- Next: GPT-6.2 Sol on the `144dpi` profile, then on more pages, before switching the default.
 
 Follow-up: Anthropic's models, which Foundry also offers, are worth evaluating the same way,
 but they are not available in the subscription used for this PoC.

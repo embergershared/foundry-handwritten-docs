@@ -433,3 +433,16 @@ after deployment. A successful preview is not a deployment or recognition-qualit
   - Scores are in
     [handwriting-poc.md](../docs/handwriting-poc.md#vision-pass-measured). No firewall, role,
     logging or capacity change.
+- 2026-12-12: vision model comparison (#29), approved by the owner. `azd provision` with
+  `AZURE_VISION_COMPARISON=true` added GPT-6 Astra and GPT-6.1 Sol to the main account and a
+  second Foundry account in East US with GPT-6.2 Astra and Sol, all US Data Zone Standard, 200
+  units each (2.6 minutes; the preprovision preflight ran with an isolated CLI profile, so the
+  workstation's CLI subscription was not switched). Checked after: both accounts disable keys,
+  deny by default with no bypass or VNet rule and allow exactly the approved IPv4; the
+  operators' OpenAI User role is on each account; all deployments Succeeded; GPT-4.1 unchanged.
+  - Smoke test: one unit per new model answered (4 to 7 s). Four approved screening runs of
+    the same page on `300dpi-ocrhighres` (GSA and VPN off, egress matched): three completed
+    after resuming their missing units, GPT-6.1 Sol stayed incomplete. Four DI pages with the
+    add-on; 60,854 to 68,232 prompt tokens per completed page. Scores are in
+    [handwriting-poc.md](../docs/handwriting-poc.md#vision-models-compared).
+
