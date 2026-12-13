@@ -1,12 +1,21 @@
 {
   "name": "ai-search",
   "displayName": "Azure AI Search",
-  "description": "Basic search service with Entra-only data plane, default-deny single workstation IP access with no bypass, scoped operator roles and metrics-only diagnostics.",
+  "description": "Basic search service with Entra-only data plane, system identity, an enforced network security perimeter (workstation and subscription rules), scoped operator roles and metrics-only diagnostics.",
   "kind": "resource",
   "abbreviation": "srch",
   "featureFlag": "aiSearch",
-  "profiles": ["core", "private", "full"],
-  "providers": ["Microsoft.Search", "Microsoft.Insights", "Microsoft.Authorization"],
+  "profiles": [
+    "core",
+    "private",
+    "full"
+  ],
+  "providers": [
+    "Microsoft.Search",
+    "Microsoft.Network",
+    "Microsoft.Insights",
+    "Microsoft.Authorization"
+  ],
   "privateEndpoints": [],
   "roles": [
     {

@@ -98,7 +98,7 @@ a module has been provisioned anywhere, changing them replaces resources.
 | Module | Kind | Abbreviation | Profiles | Feature flag | Providers |
 |---|---|---|---|---|---|
 | [`ai-foundry`](../infra/modules/ai-foundry/README.md) | resource | `aif`, `proj` | `core`, `full`, `private` | `aiFoundry` | `Microsoft.Authorization`, `Microsoft.CognitiveServices`, `Microsoft.Insights` |
-| [`ai-search`](../infra/modules/ai-search/README.md) | resource | `srch` | `core`, `full`, `private` | `aiSearch` | `Microsoft.Authorization`, `Microsoft.Insights`, `Microsoft.Search` |
+| [`ai-search`](../infra/modules/ai-search/README.md) | resource | `srch` | `core`, `full`, `private` | `aiSearch` | `Microsoft.Authorization`, `Microsoft.Insights`, `Microsoft.Network`, `Microsoft.Search` |
 | [`bastion`](../infra/modules/bastion/README.md) | resource | `bast` | `full` | `bastion` | `Microsoft.Network` |
 | [`container-apps-environment`](../infra/modules/container-apps-environment/README.md) | resource | `cae` | `core`, `full`, `private` | `containerAppsEnvironment` | `Microsoft.App`, `Microsoft.OperationalInsights` |
 | [`container-registry`](../infra/modules/container-registry/README.md) | resource | `cr` | `core`, `full`, `private` | `containerRegistry` | `Microsoft.ContainerRegistry` |

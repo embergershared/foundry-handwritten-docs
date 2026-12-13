@@ -33,6 +33,10 @@
         {
           "name": "Azure AI User",
           "id": "53ca6127-db72-4b80-b1b0-d745d6d5456d"
+        },
+        {
+          "name": "Cognitive Services User",
+          "id": "a97b65f3-24c7-4388-baec-2e87135dc908"
         }
       ],
       "preflight": {
@@ -43,7 +47,7 @@
     {
       "name": "ai-search",
       "displayName": "Azure AI Search",
-      "description": "Basic search service with Entra-only data plane, default-deny single workstation IP access with no bypass, scoped operator roles and metrics-only diagnostics.",
+      "description": "Basic search service with Entra-only data plane, system identity, an enforced network security perimeter (workstation and subscription rules), scoped operator roles and metrics-only diagnostics.",
       "kind": "resource",
       "abbreviation": "srch",
       "additionalAbbreviations": [],
@@ -56,6 +60,7 @@
       "providers": [
         "Microsoft.Authorization",
         "Microsoft.Insights",
+        "Microsoft.Network",
         "Microsoft.Search"
       ],
       "nameRule": "global",

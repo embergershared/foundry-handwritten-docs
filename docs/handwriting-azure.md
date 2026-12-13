@@ -148,7 +148,7 @@ regional quota, names, capacity, selected environment and proposed RG boundaries
 Capture real-target output privately and inspect it before publishing any summary.
 
 After provisioning, verify actual states, the pinned regional model, disabled keys,
-both default-deny single-IP ACLs with no bypass, the three intended RBAC scopes and metrics-only
+both default-deny single-IP ACLs with no bypass (Foundry: `AzureServices` with the knowledge search opt-in), the three intended RBAC scopes (plus the knowledge search grants when it is on) and metrics-only
 diagnostics. Use authenticated, read-only model-list/metadata endpoints to check
 access; **do not** submit document bytes, prompts or images for a smoke test.
 Outputs expose DI/OpenAI/project endpoints and model/deployment metadata, never keys.

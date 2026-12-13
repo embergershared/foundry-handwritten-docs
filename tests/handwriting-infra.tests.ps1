@@ -154,6 +154,8 @@ Test-Case 'Recognition services remain opt-in in every existing profile' {
     Assert-Equal -Actual $flags.deployEmbedding -Expected $false -Message 'No embedding deployment without its Foundry account.'
     $composition = Get-Content -Raw (Get-RepoPath 'infra/main.bicep')
     Assert-Match -Actual $composition -Pattern "sku: 'Standard'" -Message 'The vision deployment stays regional.'
+    Assert-Match -Actual $composition -Pattern "networkBypass: deployEmbedding \? 'AzureServices' : 'None'" `
+        -Message 'Foundry keeps bypass None unless knowledge search is on.'
     $globalSkus = [regex]::Matches($composition, "sku: 'GlobalStandard'").Count
     Assert-Equal -Actual $globalSkus -Expected 1 -Message 'The embedding deployment is the one Global Standard exception.'
 }

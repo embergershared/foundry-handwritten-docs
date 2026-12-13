@@ -16,7 +16,7 @@ Microsoft Foundry (AIServices) account with local auth disabled, a Foundry proje
 
 A Microsoft Foundry (AIServices) account with key authentication disabled, a Foundry project for agents, and model deployments. Operations on one account conflict when they overlap, so the project is created first and deployments run one at a time.
 
-Grant workloads `Cognitive Services OpenAI User` on the account for chat and Realtime, and `Azure AI User` (Foundry User) on the project to run agents.
+Grant workloads `Cognitive Services OpenAI User` on the account for chat and Realtime, and `Azure AI User` (Foundry User) on the project to run agents. Non-OpenAI Foundry Models (such as Cohere embeddings) need `Cognitive Services User` on the account.
 
 ## Parameters
 
@@ -27,14 +27,18 @@ Grant workloads `Cognitive Services OpenAI User` on the account for chat and Rea
 | `tags` | object | no |  |
 | `projectName` | string | yes |  |
 | `projectDisplayName` | string | no |  |
-| `deployments` | array | no | `[{ name, model, version, sku?, capacity }]`; `sku` defaults to `GlobalStandard` |
+| `deployments` | array | no | `[{ name, model, version, format?, sku?, capacity }]`; `format` defaults to `OpenAI`, `sku` to `GlobalStandard` |
 | `publicNetworkAccess` | string | no | Default `Enabled` |
 | `allowedClientIpv4` | string | no | One explicitly approved workstation IPv4; empty denies all clients |
 | `operatorPrincipalIds` | array | no | Account OpenAI User and project-scoped Azure AI User |
 | `enableRoleAssignments` | bool | no | Default true |
 | `logAnalyticsWorkspaceId` | string | no | Enables `AllMetrics` only, never request/response logging |
+| `grantModelInference` | bool | no | Default false; also grants operators `Cognitive Services User` on the account |
+| `serviceInferencePrincipalIds` | array | no | Service identities (the Search identity) granted `Cognitive Services User` on the account |
+| `networkBypass` | string | no | `None` (default) or `AzureServices`; knowledge search sets `AzureServices` so Search can call the deployments |
 
-Network ACLs always default to Deny, without trusted-service bypasses. Public network
+Network ACLs always default to Deny, without a trusted-service bypass unless
+`networkBypass` is `AzureServices` (the knowledge search opt-in, ADR 0002). Public network
 access alone does not grant connectivity. The root composition defaults AI services
 off and public access Disabled. It explicitly uses regional Standard for handwriting;
 the reusable module's historical GlobalStandard SKU default is unchanged.
@@ -52,6 +56,7 @@ approved exception and local-only environment configuration.
 | `projectId` |  |
 | `projectName` |  |
 | `projectEndpoint` |  |
+| `modelsEndpoint` | Foundry Models endpoint for non-OpenAI deployments |
 
 ## Wire-up
 

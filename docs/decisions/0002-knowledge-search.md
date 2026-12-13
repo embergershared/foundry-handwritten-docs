@@ -46,6 +46,13 @@
   whether the hosted agent's own model calls pass Foundry's IP firewall with the bypass on.
   This is checked on the first approved deployment (phase 3), with no document content.
 - `Cohere-Embed-V5-Pro` version 1 lists retirement on 2027-08-10; reassess by 2027-07-01.
+- **No native vectorizer for Cohere Embed V5:** Search vectorizes queries natively only for Azure
+  OpenAI embedding models and, in preview, Cohere embed v3 and v4 from the Foundry catalog
+  (serverless only). A knowledge base therefore cannot turn a question into a V5 vector at query
+  time; how phase 3 closes that gap is still to decide.
+- **Agent identity:** which identity the hosted agent uses to call the knowledge base (the project's
+  system identity or the agent's own identity, as the hosted-agent quickstart does) decides who gets
+  Search Index Data Reader; phase 3 settles it before any grant is added.
 
 ## Details
 
@@ -93,6 +100,7 @@ to state a value.
 
 ### References
 
+- [Vectorizers in Azure AI Search](https://learn.microsoft.com/azure/search/vector-search-how-to-configure-vectorizer)
 - [Network security for agentic retrieval](https://learn.microsoft.com/azure/search/agentic-retrieval-network-security)
 - [Connect a knowledge base to Foundry Agent Service](https://learn.microsoft.com/azure/foundry/agents/how-to/foundry-iq-connect)
 - [Hosted agent with a knowledge base and a toolbox](https://learn.microsoft.com/azure/foundry/agents/quickstarts/quickstart-foundry-iq-hosted-agent)
