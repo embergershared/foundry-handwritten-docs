@@ -56,6 +56,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `144dpi` (#43).
 
 ### Fixed
+- Live recognition: a vision request the content filter blocks (a false positive on one crop,
+  blocked again on every rerun) no longer stops the run; it is saved as no vision reading and its
+  item goes to review with the reason, a line item keeping Document Intelligence's text (#52).
 - Live recognition: a vision answer that contradicts itself (marked empty with text, or not
   empty with none) or is cut off at the output limit no longer stops the run, where every rerun
   stopped at the same unit; it is saved, read by its text or as no reading, and its item goes to
