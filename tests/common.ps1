@@ -204,7 +204,7 @@ function Get-ProfileFeatureFlags {
             'deployNetwork', 'deployKeyVault', 'deployStorage', 'deployBastion',
             'deployWindowsVm', 'deployLinuxVm', 'deployNatGateway', 'deployEntraLogin',
             'deployShutdownSchedules', 'deployAnyVm', 'assignRoles',
-            'deployAiFoundry', 'deployDocumentIntelligence')) {
+            'deployAiFoundry', 'deployDocumentIntelligence', 'deployAiSearch', 'deployEmbedding')) {
         $expression = $Template.variables.$name
         if ($null -eq $expression) {
             throw "infra/main.bicep no longer defines the variable '$name'."

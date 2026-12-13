@@ -94,7 +94,7 @@ param enableRoleAssignments bool = true
 @description('Turn on Key Vault purge protection. Off only for throwaway environments, such as pull request deployments, whose vault must be purged on teardown. It cannot be turned off on a vault that already has it.')
 param enableKeyVaultPurgeProtection bool = true
 
-@description('Base64-encoded JSON object overriding profile feature flags. Supported keys: network, keyVault, storage, bastion, windowsVm, linuxVm, natGateway, entraLogin, shutdownSchedules, roleAssignments, aiFoundry, documentIntelligence. AI services default off. natGateway and entraLogin must match.')
+@description('Base64-encoded JSON object overriding profile feature flags. Supported keys: network, keyVault, storage, bastion, windowsVm, linuxVm, natGateway, entraLogin, shutdownSchedules, roleAssignments, aiFoundry, documentIntelligence, aiSearch. AI services default off; aiSearch needs aiFoundry for its embedding deployment. natGateway and entraLogin must match.')
 param featureOverridesBase64 string = 'e30='
 
 @description('Comma-separated Entra user or group object IDs that receive VM login and private data-plane roles.')
@@ -117,6 +117,30 @@ param visionModelVersion string = '2025-04-14'
 @description('Regional Standard capacity units (1,000 tokens per minute each). One real page can need about 10,000 image tokens in a single request.')
 @minValue(1)
 param visionCapacity int = 50
+
+// Knowledge search embeddings (docs/decisions/0002-knowledge-search.md): a multimodal model
+// for crop images, offered only as Global Standard (the one documented exception to regional
+// processing), and a regional text model that Search can vectorize queries with natively.
+param embeddingDeploymentName string = 'knowledge-embedding'
+param embeddingModel string = 'Cohere-Embed-V5-Pro'
+param embeddingModelFormat string = 'Cohere'
+param embeddingModelVersion string = '1'
+@description('Global Standard capacity units (one request and 1,000 tokens per minute each).')
+@minValue(1)
+param embeddingCapacity int = 100
+param textEmbeddingDeploymentName string = 'knowledge-text-embedding'
+param textEmbeddingModel string = 'text-embedding-3-large'
+param textEmbeddingModelVersion string = '1'
+@description('Regional Standard capacity units (1,000 tokens per minute each).')
+@minValue(1)
+param textEmbeddingCapacity int = 50
+
+@description('Azure AI Search pricing tier for the knowledge search stage.')
+@allowed([
+  'basic'
+  'standard'
+])
+param searchSku string = 'basic'
 
 @description('VNet address space. Default subnet parameters are derived from this /22.')
 param vnetAddressPrefix string = '10.42.0.0/22'
@@ -381,6 +405,7 @@ var featureSettings = union(
   {
     aiFoundry: false
     documentIntelligence: false
+    aiSearch: false
     network: enableNetwork ?? isPrivateOrHigher
     keyVault: enableKeyVault ?? isPrivateOrHigher
     storage: enableStorage ?? isPrivateOrHigher
@@ -403,6 +428,10 @@ var deployShutdownSchedules = bool(featureSettings.shutdownSchedules)
 var assignRoles = bool(featureSettings.roleAssignments)
 var deployAiFoundry = bool(featureSettings.aiFoundry)
 var deployDocumentIntelligence = bool(featureSettings.documentIntelligence)
+// scripts/preflight.ps1 rejects aiSearch without aiFoundry; the embedding
+// deployment exists only when both are on.
+var deployAiSearch = bool(featureSettings.aiSearch)
+var deployEmbedding = deployAiFoundry && deployAiSearch
 var deployAnyVm = deployWindowsVm || deployLinuxVm
 
 // scripts/preflight.ps1 rejects inconsistent combinations with an actionable
@@ -457,15 +486,75 @@ module aiFoundry './modules/ai-foundry/main.bicep' = if (deployAiFoundry) {
     operatorPrincipalIds: operatorPrincipalIds
     enableRoleAssignments: assignRoles
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsWorkspaceId
-    deployments: [
-      {
-        name: visionDeploymentName
-        model: visionModel
-        version: visionModelVersion
-        sku: 'Standard'
-        capacity: visionCapacity
-      }
-    ]
+    grantModelInference: deployEmbedding
+    // Search calls the embedding and chat deployments with its own identity
+    // (query vectors, knowledge-base planning). Foundry's IP firewall admits
+    // that only through the trusted-services bypass (docs/decisions/0002-knowledge-search.md).
+    networkBypass: deployEmbedding ? 'AzureServices' : 'None'
+    serviceInferencePrincipalIds: deployEmbedding ? [aiSearch!.outputs.principalId] : []
+    deployments: concat(
+      [
+        {
+          name: visionDeploymentName
+          model: visionModel
+          version: visionModelVersion
+          sku: 'Standard'
+          capacity: visionCapacity
+        }
+      ],
+      deployEmbedding
+        ? [
+            {
+              name: embeddingDeploymentName
+              model: embeddingModel
+              format: embeddingModelFormat
+              version: embeddingModelVersion
+              sku: 'GlobalStandard'
+              capacity: embeddingCapacity
+            }
+            {
+              name: textEmbeddingDeploymentName
+              model: textEmbeddingModel
+              version: textEmbeddingModelVersion
+              sku: 'Standard'
+              capacity: textEmbeddingCapacity
+            }
+          ]
+        : []
+    )
+  }
+}
+
+module aiSearch './modules/ai-search/main.bicep' = if (deployAiSearch) {
+  name: 'ai-search'
+  scope: resourceGroup
+  params: {
+    name: globalName(
+      abbreviations.searchService,
+      locationCode,
+      subscriptionCode,
+      environmentName,
+      shortUniqueSuffix,
+      '-',
+      60
+    )
+    location: location
+    tags: tags
+    sku: searchSku
+    perimeterName: azName(
+      abbreviations.networkSecurityPerimeter,
+      tenantCode,
+      locationCode,
+      subscriptionCode,
+      environmentName,
+      ''
+    )
+    agentSubscriptionId: subscription().subscriptionId
+    publicNetworkAccess: aiPublicNetworkAccess
+    allowedClientIpv4: aiAllowedClientIpv4
+    operatorPrincipalIds: operatorPrincipalIds
+    enableRoleAssignments: assignRoles
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsWorkspaceId
   }
 }
 
@@ -646,6 +735,15 @@ output AZURE_DOCUMENT_INTELLIGENCE_NAME string = deployDocumentIntelligence ? do
 output AZURE_VISION_DEPLOYMENT string = deployAiFoundry ? visionDeploymentName : ''
 output AZURE_VISION_MODEL string = deployAiFoundry ? visionModel : ''
 output AZURE_VISION_MODEL_VERSION string = deployAiFoundry ? visionModelVersion : ''
+output AZURE_SEARCH_ENDPOINT string = deployAiSearch ? aiSearch!.outputs.endpoint : ''
+output AZURE_SEARCH_NAME string = deployAiSearch ? aiSearch!.outputs.name : ''
+output AZURE_AI_MODELS_ENDPOINT string = deployEmbedding ? aiFoundry!.outputs.modelsEndpoint : ''
+output AZURE_EMBEDDING_DEPLOYMENT string = deployEmbedding ? embeddingDeploymentName : ''
+output AZURE_EMBEDDING_MODEL string = deployEmbedding ? embeddingModel : ''
+output AZURE_EMBEDDING_MODEL_VERSION string = deployEmbedding ? embeddingModelVersion : ''
+output AZURE_TEXT_EMBEDDING_DEPLOYMENT string = deployEmbedding ? textEmbeddingDeploymentName : ''
+output AZURE_TEXT_EMBEDDING_MODEL string = deployEmbedding ? textEmbeddingModel : ''
+output AZURE_TEXT_EMBEDDING_MODEL_VERSION string = deployEmbedding ? textEmbeddingModelVersion : ''
 output AZURE_VIRTUAL_NETWORK_NAME string = deployNetwork ? network!.outputs.virtualNetworkName : ''
 output AZURE_KEY_VAULT_NAME string = deployKeyVault ? keyVault!.outputs.name : ''
 output AZURE_STORAGE_ACCOUNT_NAME string = deployStorage ? storage!.outputs.name : ''

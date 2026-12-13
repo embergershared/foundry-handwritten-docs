@@ -33,6 +33,47 @@
         {
           "name": "Azure AI User",
           "id": "53ca6127-db72-4b80-b1b0-d745d6d5456d"
+        },
+        {
+          "name": "Cognitive Services User",
+          "id": "a97b65f3-24c7-4388-baec-2e87135dc908"
+        }
+      ],
+      "preflight": {
+        "checks": [],
+        "requiresOperatorPrincipals": true
+      }
+    },
+    {
+      "name": "ai-search",
+      "displayName": "Azure AI Search",
+      "description": "Basic search service with Entra-only data plane, system identity, an enforced network security perimeter (workstation and subscription rules), scoped operator roles and metrics-only diagnostics.",
+      "kind": "resource",
+      "abbreviation": "srch",
+      "additionalAbbreviations": [],
+      "featureFlag": "aiSearch",
+      "profiles": [
+        "core",
+        "full",
+        "private"
+      ],
+      "providers": [
+        "Microsoft.Authorization",
+        "Microsoft.Insights",
+        "Microsoft.Network",
+        "Microsoft.Search"
+      ],
+      "nameRule": "global",
+      "path": "infra/modules/ai-search/main.bicep",
+      "privateEndpoints": [],
+      "roles": [
+        {
+          "name": "Search Service Contributor",
+          "id": "7ca78c08-252a-4471-8644-bb5ff32d4ba0"
+        },
+        {
+          "name": "Search Index Data Contributor",
+          "id": "8ebe5a00-799e-43f5-93ac-243d3dce84a7"
         }
       ],
       "preflight": {

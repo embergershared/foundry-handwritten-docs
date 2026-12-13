@@ -31,7 +31,7 @@ param projectName string
 @description('Project display name.')
 param projectDisplayName string = projectName
 
-@description('Model deployments: [{ name, model, version, sku?, capacity }]. sku defaults to GlobalStandard.')
+@description('Model deployments: [{ name, model, version, format?, sku?, capacity }]. format defaults to OpenAI, sku to GlobalStandard.')
 param deployments array = []
 
 @description('Public network access. Private endpoints are not configured by this module.')
@@ -48,6 +48,19 @@ param allowedClientIpv4 string = ''
 param operatorPrincipalIds array = []
 param enableRoleAssignments bool = true
 param logAnalyticsWorkspaceId string = ''
+
+@description('Also grant operators Cognitive Services User on the account, which non-OpenAI Foundry Models (such as the Cohere embedding deployment) require for Entra inference.')
+param grantModelInference bool = false
+
+@description('Service identities (the Azure AI Search system identity) granted Cognitive Services OpenAI User on the account, for query vectors and knowledge-base planning with OpenAI models only.')
+param serviceInferencePrincipalIds array = []
+
+@description('Firewall bypass. AzureServices admits trusted Azure services such as Azure AI Search calling with its managed identity; None admits only the allowed client IPv4.')
+@allowed([
+  'None'
+  'AzureServices'
+])
+param networkBypass string = 'None'
 
 resource account 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: name
@@ -67,7 +80,7 @@ resource account 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
     disableLocalAuth: true
     networkAcls: {
       defaultAction: 'Deny'
-      bypass: 'None'
+      bypass: networkBypass
       ipRules: empty(allowedClientIpv4)
         ? []
         : [
@@ -104,7 +117,7 @@ resource modelDeployments 'Microsoft.CognitiveServices/accounts/deployments@2025
     }
     properties: {
       model: {
-        format: 'OpenAI'
+        format: deployment.?format ?? 'OpenAI'
         name: deployment.model
         version: deployment.version
       }
@@ -122,6 +135,41 @@ resource inferenceUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
     scope: account
     properties: {
       principalId: principalId
+      roleDefinitionId: subscriptionResourceId(
+        'Microsoft.Authorization/roleDefinitions',
+        '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
+      )
+    }
+  }
+]
+
+// Cognitive Services OpenAI User covers OpenAI models only; Foundry Models from
+// other providers need Cognitive Services User at account scope.
+// https://learn.microsoft.com/azure/foundry/foundry-models/how-to/configure-entra-id
+resource modelInferenceUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for principalId in (enableRoleAssignments && grantModelInference ? operatorPrincipalIds : []): {
+    name: guid(account.id, principalId, 'a97b65f3-24c7-4388-baec-2e87135dc908')
+    scope: account
+    properties: {
+      principalId: principalId
+      roleDefinitionId: subscriptionResourceId(
+        'Microsoft.Authorization/roleDefinitions',
+        'a97b65f3-24c7-4388-baec-2e87135dc908'
+      )
+    }
+  }
+]
+
+// The Search identity calls only OpenAI models (the text vectorizer and the knowledge base's
+// chat model), so it gets the least-privilege Cognitive Services OpenAI User.
+// https://learn.microsoft.com/azure/search/vector-search-vectorizer-azure-open-ai
+resource serviceInferenceUsers 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for principalId in (enableRoleAssignments ? serviceInferencePrincipalIds : []): {
+    name: guid(account.id, principalId, '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
+    scope: account
+    properties: {
+      principalId: principalId
+      principalType: 'ServicePrincipal'
       roleDefinitionId: subscriptionResourceId(
         'Microsoft.Authorization/roleDefinitions',
         '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
@@ -173,6 +221,9 @@ output projectId string = project.id
 
 @description('Foundry project name.')
 output projectName string = project.name
+
+@description('Foundry Models endpoint, for example https://<name>.services.ai.azure.com, for non-OpenAI model deployments.')
+output modelsEndpoint string = 'https://${account.name}.services.ai.azure.com'
 
 @description('Foundry project endpoint for agents and the Responses API.')
 output projectEndpoint string = 'https://${account.name}.services.ai.azure.com/api/projects/${project.name}'

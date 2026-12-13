@@ -212,7 +212,14 @@ the implementation, the documentation and the plan in sync. The Azure, Bicep, na
 workflow, .NET and Python rules are in `.github/instructions/`.
 
 Handwriting recognition infrastructure is explicitly opt-in through `aiFoundry` and
-`documentIntelligence` feature overrides; all profile defaults stay unchanged.
+`documentIntelligence` feature overrides; all profile defaults stay unchanged. Knowledge search
+(#46, `docs/decisions/0002-knowledge-search.md`) is the separate `aiSearch` opt-in, which needs
+`aiFoundry`: Azure AI Search in an enforced network security perimeter (workstation `/32` and
+subscription rules), a regional `text-embedding-3-large` deployment for text vectors (Search's
+native vectorizer), a Global Standard `Cohere-Embed-V5-Pro` deployment for crop images only (the
+one documented global exception), Foundry bypass `AzureServices`, Cognitive Services User for operators and Cognitive Services
+OpenAI User (least privilege) for the Search identity. Only approved readings are indexed, pushed from the workstation; retrieval
+never feeds a recognition request or reading.
 See `docs/handwriting-azure.md`. The current public exception requires one approved
 workstation IPv4, ACL default Deny/bypass None and Entra-only access. AI private
 endpoints are not composed. Grant OpenAI User at account scope, Azure AI User at

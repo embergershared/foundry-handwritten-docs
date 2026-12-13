@@ -24,6 +24,10 @@
     {
       "name": "Azure AI User",
       "id": "53ca6127-db72-4b80-b1b0-d745d6d5456d"
+    },
+    {
+      "name": "Cognitive Services User",
+      "id": "a97b65f3-24c7-4388-baec-2e87135dc908"
     }
   ],
   "nameRule": "global",

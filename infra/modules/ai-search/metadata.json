@@ -1,0 +1,35 @@
+{
+  "name": "ai-search",
+  "displayName": "Azure AI Search",
+  "description": "Basic search service with Entra-only data plane, system identity, an enforced network security perimeter (workstation and subscription rules), scoped operator roles and metrics-only diagnostics.",
+  "kind": "resource",
+  "abbreviation": "srch",
+  "featureFlag": "aiSearch",
+  "profiles": [
+    "core",
+    "private",
+    "full"
+  ],
+  "providers": [
+    "Microsoft.Search",
+    "Microsoft.Network",
+    "Microsoft.Insights",
+    "Microsoft.Authorization"
+  ],
+  "privateEndpoints": [],
+  "roles": [
+    {
+      "name": "Search Service Contributor",
+      "id": "7ca78c08-252a-4471-8644-bb5ff32d4ba0"
+    },
+    {
+      "name": "Search Index Data Contributor",
+      "id": "8ebe5a00-799e-43f5-93ac-243d3dce84a7"
+    }
+  ],
+  "nameRule": "global",
+  "preflight": {
+    "checks": [],
+    "requiresOperatorPrincipals": true
+  }
+}

@@ -23,7 +23,8 @@ defaults to one resource group and monitoring only. Explicit `aiFoundry` and
 | Diagnostics | `AllMetrics` only to this environment's existing Log Analytics workspace |
 
 Everything belongs to the **same dedicated environment resource group**. No hosting,
-storage, queues, Search, Key Vault, Bastion, NAT or VMs are needed. Do not initialize
+storage, queues, Key Vault, Bastion, NAT or VMs are needed. Search comes only with the
+separate [knowledge search opt-in](#knowledge-search-opt-in). Do not initialize
 another template over this repository. Existing private/full profiles are unchanged;
 membership in the module catalog never enables a service.
 
@@ -99,6 +100,49 @@ are configurable but must pass availability, lifecycle and quota gates and the
 plan's approval; model version `latest` is forbidden. GPT-4.1 is a temporary baseline
 with advertised retirement on 2027-04-14; reassess by 2027-03-01. No automatic upgrade.
 
+## Knowledge search opt-in
+
+The `aiSearch` feature override (it needs `aiFoundry`) prepares the resources of the knowledge
+search work (#46, [ADR 0002](decisions/0002-knowledge-search.md)): approved readings and their crops
+in an Azure AI Search index, answered by a Foundry hosted agent. It changes nothing else.
+
+| Resource | Configuration |
+|---|---|
+| Azure AI Search | Basic, keys disabled, system identity, bypass `None`, semantic ranker `free` |
+| Network security perimeter | Enforced; inbound rules for the approved workstation IPv4 `/32` and for this subscription (the hosted agent) |
+| Text embedding deployment | `text-embedding-3-large` version `1`, regional Standard, capacity 50; Search vectorizes questions with it |
+| Image embedding deployment | `Cohere-Embed-V5-Pro` version `1`, **Global Standard**, capacity 100; crop images only |
+| Foundry firewall | Bypass `AzureServices` (Search calls the deployments with its identity); still one workstation IPv4 |
+| RBAC | Operators: Search Service Contributor, Search Index Data Contributor, and Cognitive Services User on the Foundry account. Search identity: Cognitive Services OpenAI User on the Foundry account |
+
+Two exceptions to the regional, no-bypass posture above, both recorded in the ADR:
+- **Global processing:** the multimodal embedding model is offered only as Global Standard, so
+  crops (and the question text the local page embeds to search them) may be processed in any Azure
+  region; approved text goes to the regional text model. Azure Vision multimodal
+  embeddings are not offered in East US 2 and shut down on 2028-09-25.
+- **Agent network path:** a hosted agent reaches Search only through the perimeter's subscription
+  rule (an IP rule or the trusted-services exception does not admit it). The rule admits any managed
+  identity of the subscription at the network layer; RBAC still decides.
+
+**PowerShell (workstation)**, after the recognition settings above:
+
+```powershell
+azd env set AZURE_FEATURE_OVERRIDES_JSON '{"aiFoundry":true,"documentIntelligence":true,"aiSearch":true}'
+azd env set AZURE_EMBEDDING_DEPLOYMENT knowledge-embedding
+azd env set AZURE_EMBEDDING_MODEL Cohere-Embed-V5-Pro
+azd env set AZURE_EMBEDDING_MODEL_VERSION 1
+azd env set AZURE_EMBEDDING_CAPACITY 100
+azd env set AZURE_TEXT_EMBEDDING_DEPLOYMENT knowledge-text-embedding
+azd env set AZURE_TEXT_EMBEDDING_MODEL text-embedding-3-large
+azd env set AZURE_TEXT_EMBEDDING_MODEL_VERSION 1
+azd env set AZURE_TEXT_EMBEDDING_CAPACITY 50
+azd env set AZURE_SEARCH_SKU basic
+```
+
+Search Basic bills about USD 0.101 an hour in East US 2 even when idle (public retail price,
+2026-12-13); check the current price before provisioning. Provisioning still needs explicit
+approval, and indexing or running the agent needs its own approval file.
+
 ## Validation and deployment
 
 Follow `azure-prepare` -> `azure-validate` -> `azure-deploy`, not an ad-hoc resource
@@ -110,7 +154,7 @@ regional quota, names, capacity, selected environment and proposed RG boundaries
 Capture real-target output privately and inspect it before publishing any summary.
 
 After provisioning, verify actual states, the pinned regional model, disabled keys,
-both default-deny single-IP ACLs with no bypass, the three intended RBAC scopes and metrics-only
+both default-deny single-IP ACLs with no bypass (Foundry: `AzureServices` with the knowledge search opt-in), the three intended RBAC scopes (plus the knowledge search grants when it is on) and metrics-only
 diagnostics. Use authenticated, read-only model-list/metadata endpoints to check
 access; **do not** submit document bytes, prompts or images for a smoke test.
 Outputs expose DI/OpenAI/project endpoints and model/deployment metadata, never keys.
