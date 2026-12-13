@@ -445,4 +445,6 @@ after deployment. A successful preview is not a deployment or recognition-qualit
     after resuming their missing units, GPT-6.1 Sol stayed incomplete. Four DI pages with the
     add-on; 60,854 to 68,232 prompt tokens per completed page. Scores are in
     [handwriting-poc.md](../docs/handwriting-poc.md#vision-models-compared).
+  - One approved run of GPT-6.2 Sol on `144dpi`, completed after two resumes (the second
+    one once unreadable answers were accepted); 46,576 prompt tokens, one DI page.
 

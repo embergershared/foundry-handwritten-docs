@@ -434,7 +434,13 @@ so its figures differ slightly from the table above). DI reads 60 of 79 rows exa
 - The GPT-6 models need about 40% fewer prompt tokens for the same images; their completions
   include some hidden reasoning (GPT-6 Astra the most). "Resumed" runs were finished in two
   sittings, so their time is not comparable.
-- Next: GPT-6.2 Sol on the `144dpi` profile, then on more pages, before switching the default.
+- On the `144dpi` profile (DI 59/79 in both runs), GPT-6.2 Sol reads 67/79 rows exactly
+  (97.5% of characters) against 55/79 (81.9%) for GPT-4.1, one of DI or vision is right on
+  73/79 against 68/79, and when DI and vision agree (53 rows) they are always right. It wrote
+  text on 2 of the 5 blank rows (GPT-4.1: 4) and gave one unreadable reading. Its prompt
+  tokens drop to 46,576 for the page (GPT-4.1: 85,936).
+- One page is a small sample, but the gap (11 and 12 rows on the two profiles) is far beyond
+  the few rows of run-to-run noise seen so far.
 
 Follow-up: Anthropic's models, which Foundry also offers, are worth evaluating the same way,
 but they are not available in the subscription used for this PoC.
