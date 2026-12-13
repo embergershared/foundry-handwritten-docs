@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Knowledge search infrastructure, opt-in through the `aiSearch` feature override (it needs
+  `aiFoundry`; off in every profile): a Basic Azure AI Search service with keys disabled inside an
+  enforced network security perimeter, a regional `text-embedding-3-large` deployment for text
+  vectors, a Global Standard `Cohere-Embed-V5-Pro` deployment for crop images, the Foundry
+  trusted-services bypass and the matching roles, with preflight checks of both models' quota.
+  Decision in ADR 0002; validated by `azd provision --preview` only (#47).
 - Page-type profiles, starting with tables of contents: a titled Document Intelligence table
   with a PAGE column is recognized, its readings are put back together as rows in
   `analysis.json`, and a cell that breaks its column's rule (not one revision letter, not a page
