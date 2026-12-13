@@ -12,6 +12,7 @@ from handwritten_docs.export import automatic
 from handwritten_docs.extraction import VISION_EMPTY_REASON, VISION_MISSING_REASON
 from handwritten_docs.models import Analysis, Annotation, Box
 from handwritten_docs.repeats import REPEAT_REASON, flag_repeats
+from handwritten_docs.report import write_report
 from handwritten_docs.storage import read_json, write_json
 
 SETTINGS = Settings()
@@ -177,3 +178,11 @@ def test_resumed_analysis_from_page_checkpoints_flags_once(tmp_path: Path) -> No
     assert resumed == first
     assert all(a.reasons.count(REPEAT_REASON) == 1 for a in repeat_items(resumed)[2])
 
+
+def test_report_shows_the_offered_spelling(tmp_path: Path) -> None:
+    source, evidence = two_page_case(tmp_path)
+    output = tmp_path / "run"
+    analysis = pipeline.analyze(source, evidence, output, "1,2", SETTINGS)
+    review = pipeline.create_review(source, analysis, output, SETTINGS)
+    html = write_report(source, analysis, review, output, SETTINGS).read_text(encoding="utf-8")
+    assert "Alternatives: clearanse" in html and "Alternatives: clearance" in html

@@ -73,6 +73,9 @@ the more confident one. Nothing is corrected, and no model request ever sees ano
   on elsewhere, both items are flagged, each offered the other's spelling.
 - It compares single words; repeated phrases are not grouped yet.
 
+The report lists each item's alternatives (the vision model's and this check's) under its
+reasons, so the reviewer sees every spelling on offer.
+
 If you edit `text`, refresh the content-bound digest first:
 
 **PowerShell (workstation), repository root:**
