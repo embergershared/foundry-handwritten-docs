@@ -1,5 +1,6 @@
 """Repeated-word check: invented words only, never text from a real document."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -9,8 +10,9 @@ from handwritten_docs.config import Settings
 from handwritten_docs.demo import generate
 from handwritten_docs.export import automatic
 from handwritten_docs.extraction import VISION_EMPTY_REASON, VISION_MISSING_REASON
-from handwritten_docs.models import Annotation, Box
+from handwritten_docs.models import Analysis, Annotation, Box
 from handwritten_docs.repeats import REPEAT_REASON, flag_repeats
+from handwritten_docs.storage import read_json, write_json
 
 SETTINGS = Settings()
 
@@ -139,3 +141,39 @@ def test_analyze_runs_the_check_once_over_every_selected_page(
     # A cached analysis already holds the result; it is not checked again.
     pipeline.analyze(source, evidence, tmp_path / "run", "1", SETTINGS)
     assert len(calls) == 1
+
+
+def two_page_case(tmp_path: Path) -> tuple[Path, Path]:
+    """The demo evidence with a page 2 copy whose agreed reading is one letter off page 1's."""
+    source, evidence = generate(tmp_path / "input")
+    data = read_json(evidence, SETTINGS.max_json_bytes)
+    second = json.loads(json.dumps(data["pages"][0]).replace("clearance", "clearanse"))
+    second["source_page"] = 2
+    data["pages"].append(second)
+    write_json(evidence, data)
+    return source, evidence
+
+
+def repeat_items(analysis: Analysis) -> dict[int, list[Annotation]]:
+    return {
+        page.geometry.page: [a for a in page.annotations if flagged(a)] for page in analysis.pages
+    }
+
+
+def test_analyze_flags_a_near_spelling_on_another_page(tmp_path: Path) -> None:
+    source, evidence = two_page_case(tmp_path)
+    analysis = pipeline.analyze(source, evidence, tmp_path / "run", "1,2", SETTINGS)
+    found = repeat_items(analysis)
+    assert [a.alternatives for a in found[1]] == [["clearanse"]]
+    assert [a.alternatives for a in found[2]] == [["clearance"]]
+
+
+def test_resumed_analysis_from_page_checkpoints_flags_once(tmp_path: Path) -> None:
+    source, evidence = two_page_case(tmp_path)
+    output = tmp_path / "run"
+    first = pipeline.analyze(source, evidence, output, "1,2", SETTINGS)
+    (output / "cache" / f"{first.run_id}.json").unlink()
+    resumed = pipeline.analyze(source, evidence, output, "1,2", SETTINGS)
+    assert resumed == first
+    assert all(a.reasons.count(REPEAT_REASON) == 1 for a in repeat_items(resumed)[2])
+
