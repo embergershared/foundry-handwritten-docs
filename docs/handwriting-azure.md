@@ -113,6 +113,9 @@ requests a minute need about 153,000 tokens a minute. Preflight checks each pinn
 version, deployment type, capacity limits and quota in its own region, and substitutes
 nothing. The pinned GPT-4.1 deployment and the default request are unchanged.
 
+Anthropic's models in Foundry are a planned follow-up for the same comparison; they are not
+available in the subscription used for this PoC, so none is composed here.
+
 Default environment values match the Bicep parameters. Model name/version/capacity
 are configurable but must pass availability, lifecycle and quota gates and the
 plan's approval; model version `latest` is forbidden. GPT-4.1 is a temporary baseline

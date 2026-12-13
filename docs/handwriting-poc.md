@@ -412,6 +412,9 @@ Not measured yet: the comparison deployments are not provisioned. Each candidate
 on one profile against the same page and reference, then the best on both; the default changes
 only on measured evidence, and a gap of a few rows on one page is within noise.
 
+Follow-up: Anthropic's models, which Foundry also offers, are worth evaluating the same way,
+but they are not available in the subscription used for this PoC.
+
 ## Validation and empirical limitations
 
 **PowerShell (workstation), repository root:**
