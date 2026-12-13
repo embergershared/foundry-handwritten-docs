@@ -618,8 +618,12 @@ profiles off (these runs predate them), scored against the owner's reference as 
 - One page is a small sample, but the gap (11 and 12 rows on the two profiles) is far beyond
   the few rows of run-to-run noise seen so far. On this evidence the owner made GPT-6.2 Sol
   the default on 2026-12-13; re-check it on more pages with a reference.
-- Not measured yet: GPT-6.2 Sol with page-type profiles on (the default since #36), which
-  adds a context line to table units; with GPT-4.1 it moved a few rows either way.
+- The default as shipped (GPT-6.2 Sol, `300dpi-ocrhighres`, page-type profiles on with
+  `toc-v2`, #42's answer handling) was run live on 2026-12-13: 64 of 82 units got a column
+  context, and it scores the same as without it: 70/79 rows exact (70 ignoring case), 98.1% of
+  characters, 73/79 where DI or vision is right, 58 agree (57 right), text on 1 of 5 blank
+  rows. One answer contradicted itself and went to review; the page completed in one pass, in
+  186 s, with 64,652 prompt and 4,421 completion tokens (the context adds about 3,800).
 
 Follow-up: Anthropic's models, which Foundry also offers, are worth evaluating the same way,
 but they are not available in the subscription used for this PoC.

@@ -474,4 +474,8 @@ after deployment. A successful preview is not a deployment or recognition-qualit
     [handwriting-poc.md](../docs/handwriting-poc.md#vision-models-compared).
   - One approved run of GPT-6.2 Sol on `144dpi`, completed after two resumes; 46,576 prompt
     tokens, one DI page.
+  - 2026-12-13: one approved run of the merged default path (no model, profile or page-profile
+    variable; GSA and VPN off, egress matched), approval naming the second account. Completed
+    in one pass, 186 s, 64,652 prompt and 4,421 completion tokens, one DI page with the add-on;
+    no 429. Not checked against billing.
 
