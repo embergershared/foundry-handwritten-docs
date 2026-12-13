@@ -11,6 +11,7 @@ from azure.core.exceptions import ServiceRequestError
 from openai import RateLimitError
 
 from handwritten_docs.services import (
+    CONTRADICTION_REASON,
     Authorization,
     DocumentIntelligence,
     FoundryVision,
@@ -134,14 +135,29 @@ def test_an_empty_answer_counts_as_read() -> None:
     "changes,message",
     [
         ({"unit_id": "L002"}, "another unit"),
-        ({"empty": True}, "inconsistent"),
-        ({"text": " "}, "inconsistent"),
         ({"status": "refused"}, "no complete"),
     ],
 )
-def test_a_wrong_or_inconsistent_answer_is_rejected(changes: dict, message: str) -> None:
+def test_a_wrong_answer_is_rejected(changes: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         asyncio.run(vision(AsyncMock(return_value=answer(**changes))).read("L001", b"band"))
+
+
+@pytest.mark.parametrize(
+    "changes,empty,text",
+    [
+        ({"empty": True, "uncertainty": ["faint"]}, False, "Check clearance"),
+        ({"text": " "}, True, ""),
+    ],
+)
+def test_a_contradicting_answer_is_kept_by_its_text_and_sent_to_review(
+    changes: dict, empty: bool, text: str
+) -> None:
+    # The same answer comes back on every rerun at temperature 0: failing would stop the run.
+    reading = asyncio.run(vision(AsyncMock(return_value=answer(**changes))).read("L001", b"band"))
+    assert (reading.empty, reading.text) == (empty, text)
+    assert reading.uncertainty[-1] == CONTRADICTION_REASON
+    assert reading.uncertainty[:-1] == changes.get("uncertainty", [])
 
 
 @pytest.mark.parametrize("reason,refusal", [("length", None), ("stop", "refused")])

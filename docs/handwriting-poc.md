@@ -177,7 +177,10 @@ validation. Code-point spans are checked against word content, including non-BMP
 partial handwriting spans do not provide full-word strong style evidence.
 Table row/column/cell context and literal formula records are retained separately.
 Readings of ink DI did not read, and DI-only handwriting, are review-only. Refusals,
-truncation, invalid enums/spans/geometry and unknown schema fields fail explicitly.
+truncation, invalid enums/spans/geometry and unknown schema fields fail explicitly. A unit
+answer whose `empty` flag and text disagree is not a failure, since the same answer comes back
+on every rerun: its text decides (text means not empty), and the item goes to review with the
+reason that the answer contradicted itself.
 
 The import envelope preserves raw responses through the evidence digest; retain the
 original private evidence file alongside outputs. Model/API/prompt versions and usage

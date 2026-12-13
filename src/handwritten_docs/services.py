@@ -71,6 +71,9 @@ class RecognitionAuthorization(Record):
     vision: Authorization
 
 
+CONTRADICTION_REASON = "vision answer contradicted itself: its empty flag and its text disagree"
+
+
 class UnitResponse(Record):
     """Wire form of one unit's reading: strict structured outputs reject limits and defaults.
 
@@ -253,13 +256,18 @@ class FoundryVision:
             raise ValueError("vision returned no complete structured transcription")
         if parsed.unit_id != unit_id:
             raise ValueError("vision answered for another unit")
-        if parsed.empty == bool(parsed.text.strip()):
-            raise ValueError("vision reading is inconsistent: empty with text, or no text")
+        uncertainty = list(parsed.uncertainty)
+        written = bool(parsed.text.strip())
+        if parsed.empty == written:
+            # Empty with text, or not empty with no text. At temperature 0 a rerun gives the
+            # same answer, so failing would stop every run at this unit (#42). The text
+            # decides, and the reason keeps the item in review.
+            uncertainty.append(CONTRADICTION_REASON)
         return UnitReading(
-            empty=parsed.empty,
-            text=parsed.text,
+            empty=not written,
+            text=parsed.text if written else "",
             kind=parsed.kind,
-            uncertainty=parsed.uncertainty,
+            uncertainty=uncertainty,
             alternatives=parsed.alternatives,
             model=completion.model,
             usage=completion.usage.model_dump() if completion.usage else {},
