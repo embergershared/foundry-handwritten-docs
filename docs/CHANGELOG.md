@@ -12,7 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `analysis.json`, and a cell that breaks its column's rule (not one revision letter, not a page
   number, a page number lower than above) is flagged for review, never changed. Each table cell's
   vision request is told which column it is in (`HANDWRITTEN_DOCS_PAGE_PROFILES`, on by default):
-  on the measured page that gains 6 exact rows at 144 dpi and is even at 300 dpi (#36).
+  on the measured page that gains 6 exact rows at 144 dpi (the default profile) and is mixed at
+  300 dpi (#36).
 - Analysis: a repeated-word check across the selected pages flags a word one or two letters
   away from a spelling both readings agree on elsewhere, and offers that spelling; nothing is
   corrected and no model request sees it. On the measured page it flags no row both readings
