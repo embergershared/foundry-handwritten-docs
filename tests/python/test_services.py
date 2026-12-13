@@ -3,15 +3,22 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from azure.core.exceptions import ServiceRequestError
-from openai import LengthFinishReasonError, RateLimitError
+from openai import (
+    BadRequestError,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+    RateLimitError,
+)
 
 from handwritten_docs.services import (
     CONTRADICTION_REASON,
+    FILTERED_REASON,
     TRUNCATED_REASON,
     Authorization,
     DocumentIntelligence,
@@ -161,12 +168,49 @@ def test_a_contradicting_answer_is_kept_by_its_text_and_sent_to_review(
     assert reading.uncertainty[:-1] == changes.get("uncertainty", [])
 
 
-@pytest.mark.parametrize("reason,refusal", [("stop", "refused"), ("content_filter", None)])
-def test_vision_refusal_and_filtering_are_errors(reason: str, refusal: str | None) -> None:
-    message = SimpleNamespace(refusal=refusal, parsed=None)
-    completion = SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason, message=message)])
+def test_a_vision_refusal_is_an_error() -> None:
+    message = SimpleNamespace(refusal="refused", parsed=None)
+    completion = SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=message)])
     with pytest.raises(ValueError, match="refused or stopped early"):
         asyncio.run(vision(AsyncMock(return_value=completion)).read("L001", b"band"))
+
+
+def bad_request(code: str) -> BadRequestError:
+    request = httpx.Request("POST", "https://example.invalid/")
+    response = httpx.Response(400, request=request)
+    return BadRequestError("synthetic", response=response, body={"code": code})
+
+
+def filtered_completion() -> SimpleNamespace:
+    message = SimpleNamespace(refusal=None, parsed=None)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="content_filter", message=message)],
+        model="synthetic-model",
+        usage=None,
+    )
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        bad_request("content_policy_violation"),
+        bad_request("content_filter"),
+        ContentFilterFinishReasonError(),
+        None,  # a returned answer with the content_filter finish reason
+    ],
+)
+def test_a_content_filter_block_is_no_reading_and_goes_to_review(side_effect: Any) -> None:
+    # The filter blocks the same crop on every rerun: failing would stop the run there.
+    parse = AsyncMock(side_effect=side_effect, return_value=filtered_completion())
+    reading = asyncio.run(vision(parse).read("L001", b"band"))
+    assert (reading.empty, reading.text, reading.uncertainty) == (True, "", [FILTERED_REASON])
+    assert parse.call_count == 1
+
+
+def test_any_other_bad_request_still_fails() -> None:
+    parse = AsyncMock(side_effect=bad_request("invalid_image"))
+    with pytest.raises(BadRequestError):
+        asyncio.run(vision(parse).read("L001", b"band"))
 
 
 def truncated_completion() -> SimpleNamespace:
