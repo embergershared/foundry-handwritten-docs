@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Analysis: a repeated-word check across the selected pages flags a word one or two letters
+  away from a spelling both readings agree on elsewhere, and offers that spelling; nothing is
+  corrected and no model request sees it. On the measured page it flags no row both readings
+  got right (#28).
 - Live recognition: the vision model now reads every Document Intelligence line and every
   flagged missed-ink spot, each in its own request (prompt `literal-v4`), so every review item
   carries an independent second reading; on the measured page it is right on 53 to 57 of 79
@@ -38,6 +42,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [embergershared/azd-private-starter-template](https://github.com/embergershared/azd-private-starter-template).
 
 ### Fixed
+- Review report: each item's alternatives (the vision model's and the repeated-word check's)
+  are listed under its reasons; they were in `analysis.json` only (#28).
 - Handwriting infrastructure: the vision deployment defaults to 50 capacity units (50,000
   tokens per minute); 10 could not fit one real page's request. A first real handwritten page
   now runs end to end, and the docs say to turn Global Secure Access off before a run (#23).
