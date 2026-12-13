@@ -55,6 +55,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   [embergershared/azd-private-starter-template](https://github.com/embergershared/azd-private-starter-template).
 
 ### Changed
+- Live recognition: GPT-6.2 Sol is the default vision model. On the measured page it reads 70 and
+  67 of 79 rows exactly on the two profiles, against 59 and 55 for GPT-4.1. It deploys with
+  Foundry in a second account (East US, US Data Zone Standard), and a default run's approval
+  file names that account's endpoint. GPT-4.1 stays available with
+  `HANDWRITTEN_DOCS_VISION_MODEL=gpt-4.1`. GPT-6 Astra, GPT-6.1 Sol and GPT-6.2 Astra deploy
+  for comparison with `AZURE_VISION_COMPARISON=true` (#29).
 - Live recognition: `300dpi-ocrhighres` (300 dpi with Document Intelligence's paid `ocrHighResolution`
   add-on) is the default recognition profile, as it reads the measured page best on every count; a run
   without `HANDWRITTEN_DOCS_RECOGNITION_PROFILE` now uses it. `144dpi` stays available with the variable.

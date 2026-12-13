@@ -14,6 +14,7 @@ from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
 from azure.core.exceptions import HttpResponseError, ServiceRequestError
 from openai import (
     AsyncAzureOpenAI,
+    AsyncOpenAI,
     BadRequestError,
     ContentFilterFinishReasonError,
     LengthFinishReasonError,
@@ -233,7 +234,7 @@ class FoundryVision:
 
     def __init__(
         self,
-        client: AsyncAzureOpenAI,
+        client: AsyncAzureOpenAI | AsyncOpenAI,
         authorization: Authorization,
         endpoint: str,
         source_sha256: str,
@@ -243,10 +244,17 @@ class FoundryVision:
         rate_limit_retries: int,
         rate_limit_max_wait: float,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        reasoning_effort: str | None = None,
     ) -> None:
         authorization.check(endpoint, source_sha256, page)
         self.client, self.deployment = client, deployment
-        self.max_output_tokens = max_output_tokens
+        # A reasoning model takes `max_completion_tokens` (its hidden reasoning counts against
+        # it) and no temperature; without a reasoning effort the request is the GPT-4.1 one.
+        self.limits: dict = (
+            {"reasoning_effort": reasoning_effort, "max_completion_tokens": max_output_tokens}
+            if reasoning_effort
+            else {"temperature": 0, "max_tokens": max_output_tokens}
+        )
         self.retries, self.max_wait, self.sleep = rate_limit_retries, rate_limit_max_wait, sleep
 
     async def read(self, unit_id: str, band: bytes, hint: str | None = None) -> UnitReading:
@@ -275,8 +283,7 @@ class FoundryVision:
                         {"role": "user", "content": content},
                     ],
                     response_format=UnitResponse,
-                    temperature=0,
-                    max_tokens=self.max_output_tokens,
+                    **self.limits,
                 )
                 break
             except LengthFinishReasonError as error:

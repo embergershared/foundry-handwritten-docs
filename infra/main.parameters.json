@@ -50,6 +50,18 @@
     "visionCapacity": {
       "value": "${AZURE_VISION_CAPACITY=50}"
     },
+    "visionComparison": {
+      "value": "${AZURE_VISION_COMPARISON=false}"
+    },
+    "visionComparisonSku": {
+      "value": "${AZURE_VISION_COMPARISON_SKU=DataZoneStandard}"
+    },
+    "visionComparisonCapacity": {
+      "value": "${AZURE_VISION_COMPARISON_CAPACITY=200}"
+    },
+    "visionComparisonLocation": {
+      "value": "${AZURE_VISION_COMPARISON_LOCATION=eastus}"
+    },
     "embeddingDeploymentName": {
       "value": "${AZURE_EMBEDDING_DEPLOYMENT=knowledge-embedding}"
     },

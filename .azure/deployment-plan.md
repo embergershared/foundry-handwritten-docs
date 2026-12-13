@@ -118,6 +118,15 @@ do not rewrite history.
   for these two AI services only; it is not permission for unrestricted access.
 - Proposed: regional Standard rather than GlobalStandard/DataZoneStandard to keep
   inference processing regional; pay-per-token rather than reserved provisioned units.
+- 2026-12-12, owner: for the vision model comparison (#29), accuracy comes first, whatever
+  the region or deployment type. The comparison models are deployed as US Data Zone
+  Standard, opt-in only (`AZURE_VISION_COMPARISON`); the pinned GPT-4.1 stays regional.
+- 2026-12-13, owner: GPT-6.2 Sol becomes the default vision model, on page 5 measured with
+  both profiles (70/79 and 67/79 rows against 59/79 and 55/79 for GPT-4.1). Its second
+  Foundry account (East US) and deployment now deploy with Foundry, not only with the
+  comparison opt-in, so the default path processes prompts in the US data zone; GPT-4.1
+  stays deployed, regional, one setting away. One page is a small sample: re-check on more
+  pages.
 - Proposed: GPT-4.1 provides a pinned vision/structured-output baseline compatible
   with the existing adapter. The live catalog marks it Legacy and lists inference
   retirement on 2027-04-14. This is a short-lived PoC, not a production model commitment;
@@ -475,3 +484,22 @@ after deployment. A successful preview is not a deployment or recognition-qualit
   - Scores are in
     [handwriting-poc.md](../docs/handwriting-poc.md#page-type-profiles-measured). No firewall,
     role, logging or capacity change.
+- 2026-12-12: vision model comparison (#29), approved by the owner. `azd provision` with
+  `AZURE_VISION_COMPARISON=true` added GPT-6 Astra and GPT-6.1 Sol to the main account and a
+  second Foundry account in East US with GPT-6.2 Astra and Sol, all US Data Zone Standard, 200
+  units each (2.6 minutes; the preprovision preflight ran with an isolated CLI profile, so the
+  workstation's CLI subscription was not switched). Checked after: both accounts disable keys,
+  deny by default with no bypass or VNet rule and allow exactly the approved IPv4; the
+  operators' OpenAI User role is on each account; all deployments Succeeded; GPT-4.1 unchanged.
+  - Smoke test: one unit per new model answered (4 to 7 s). Four approved screening runs of
+    the same page on `300dpi-ocrhighres` (GSA and VPN off, egress matched): three completed
+    after resuming their missing units, GPT-6.1 Sol stayed incomplete. Four DI pages with the
+    add-on; 60,854 to 68,232 prompt tokens per completed page. Scores are in
+    [handwriting-poc.md](../docs/handwriting-poc.md#vision-models-compared).
+  - One approved run of GPT-6.2 Sol on `144dpi`, completed after two resumes; 46,576 prompt
+    tokens, one DI page.
+  - 2026-12-13: one approved run of the merged default path (no model, profile or page-profile
+    variable; GSA and VPN off, egress matched), approval naming the second account. Completed
+    in one pass, 186 s, 64,652 prompt and 4,421 completion tokens, one DI page with the add-on;
+    no 429. Not checked against billing.
+

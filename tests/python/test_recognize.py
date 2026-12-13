@@ -27,8 +27,10 @@ from openai.lib._parsing._completions import type_to_response_format_param
 from PIL import Image
 
 from handwritten_docs.config import (
+    DEFAULT_VISION_MODEL,
     SERVICE_ENVIRONMENT,
     SERVICE_OPTIONS,
+    VISION_MODELS,
     ServiceSettings,
     Settings,
     load_service_settings,
@@ -354,6 +356,7 @@ def test_the_default_profile_is_300_dpi_with_ocr_high_resolution(
     )
     evidence = run(source, tmp_path / "recognized", fakes, service=default)
     assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == ["ocrHighResolution"]
+    # Page-type profiles (#36) are on by default and recorded with their version.
     assert evidence["provenance"]["recognition"] == {
         "profile": "300dpi-ocrhighres",
         "render_dpi": 300,
@@ -427,6 +430,19 @@ def test_completed_pages_are_reused_without_service_calls(demo: tuple, tmp_path:
     assert fakes.parse.call_count == len(UNITS)
     assert second["provenance"]["usage"]["reused_pages"] == 1
     assert second["pages"] == first["pages"]
+
+
+def test_another_vision_model_never_reuses_saved_readings(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    output = tmp_path / "recognized"
+    run(source, output, fakes)
+    other = ServiceSettings(**TARGETS | {"vision_model": "gpt-6-astra"})
+    with pytest.raises(ValueError, match="belongs to another request"):
+        run(source, output, fakes, service=other)
+    evidence = run(source, tmp_path / "astra", fakes, service=other)
+    vision = evidence["provenance"]["vision"]
+    assert (vision["model_profile"], vision["reasoning_effort"]) == ("gpt-6-astra", "medium")
+    assert fakes.parse.call_args.kwargs["max_completion_tokens"] == 4000
 
 
 @pytest.mark.parametrize(
@@ -553,18 +569,36 @@ def test_offline_stages_load_no_network_clients() -> None:
     assert result.returncode == 0, result.stdout
 
 
-def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in SERVICE_ENVIRONMENT.values():
-        monkeypatch.delenv(name, raising=False)
-    with pytest.raises(ValueError, match="AZURE_OPENAI_ENDPOINT"):
-        load_service_settings()
-    values = dict(
-        zip(SERVICE_ENVIRONMENT.values(), ["t", DI_ENDPOINT, OPENAI_ENDPOINT, "dep"], strict=True)
-    )
+DEFAULT_TARGETS = VISION_MODELS[DEFAULT_VISION_MODEL]
+
+
+def set_targets(monkeypatch: pytest.MonkeyPatch, deployment: str = "dep") -> None:
+    """The default vision model's targets, as the azd environment exposes them."""
+    values = {
+        "AZURE_TENANT_ID": "t",
+        "AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT": DI_ENDPOINT,
+        DEFAULT_TARGETS["endpoint_env"]: OPENAI_ENDPOINT,
+        DEFAULT_TARGETS["deployment_env"]: deployment,
+    }
     for name, value in values.items():
         monkeypatch.setenv(name, value)
     for name in SERVICE_OPTIONS.values():
         monkeypatch.delenv(name, raising=False)
+
+
+def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in [
+        *SERVICE_ENVIRONMENT.values(),
+        DEFAULT_TARGETS["endpoint_env"],
+        *SERVICE_OPTIONS.values(),
+    ]:
+        monkeypatch.delenv(name, raising=False)
+    # The message names the model and the way out, never a value.
+    with pytest.raises(ValueError, match=DEFAULT_TARGETS["endpoint_env"]) as missing:
+        load_service_settings()
+    assert DEFAULT_VISION_MODEL in str(missing.value)
+    assert "HANDWRITTEN_DOCS_VISION_MODEL" in str(missing.value)
+    set_targets(monkeypatch)
     loaded = load_service_settings()
     assert loaded.openai_endpoint == OPENAI_ENDPOINT
     assert (loaded.recognition_profile, loaded.render_dpi, loaded.di_features) == (
@@ -593,6 +627,55 @@ def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPa
         load_service_settings()
 
 
+def test_the_vision_model_is_switched_by_name_and_reads_its_own_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_targets(monkeypatch)
+    for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_VISION_DEPLOYMENT"):
+        monkeypatch.delenv(name, raising=False)
+    default = load_service_settings()
+    # The default since #29: GPT-6.2 Sol, a reasoning model on the v1 API.
+    assert (default.vision_model, default.vision_deployment) == ("gpt-6.2-sol", "dep")
+    assert (default.openai_endpoint, default.openai_api_version) == (OPENAI_ENDPOINT, "v1")
+    assert default.vision_reasoning_effort == "medium"
+    assert (default.vision_max_output_tokens, default.vision_requests_per_minute) == (4000, 30)
+
+    variable = SERVICE_OPTIONS["vision_model"]
+    monkeypatch.setenv(variable, "gpt-4.1")
+    with pytest.raises(ValueError, match="AZURE_OPENAI_ENDPOINT"):
+        load_service_settings()
+    other = "https://main.example.invalid/"
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", other)
+    monkeypatch.setenv("AZURE_VISION_DEPLOYMENT", "vision")
+    loaded = load_service_settings()
+    assert (loaded.openai_endpoint, loaded.vision_deployment) == (other, "vision")
+    assert (loaded.openai_api_version, loaded.vision_reasoning_effort) == ("2024-10-21", None)
+    assert loaded.vision_max_output_tokens == 400
+
+    monkeypatch.setenv(variable, "gpt-6.2-astra")
+    with pytest.raises(ValueError, match="AZURE_VISION_GPT62_ASTRA_DEPLOYMENT"):
+        load_service_settings()
+
+    monkeypatch.setenv(variable, "gpt-9")
+    with pytest.raises(ValueError, match="gpt-6.2-sol, gpt-4.1"):
+        load_service_settings()
+
+
+def test_every_vision_model_target_is_a_provisioning_output() -> None:
+    bicep = (Path(__file__).parents[2] / "infra" / "main.bicep").read_text(encoding="utf-8")
+    for model in VISION_MODELS.values():
+        for name in (model["endpoint_env"], model["deployment_env"]):
+            assert f"output {name} string" in bicep, name
+
+
+def test_the_default_vision_model_deploys_with_foundry_not_the_comparison() -> None:
+    # A default deployment (AZURE_VISION_COMPARISON=false) must still expose the default model.
+    bicep = (Path(__file__).parents[2] / "infra" / "main.bicep").read_text(encoding="utf-8")
+    for name in (DEFAULT_TARGETS["endpoint_env"], DEFAULT_TARGETS["deployment_env"]):
+        line = next(x for x in bicep.splitlines() if x.startswith(f"output {name} string"))
+        assert "= deployAiFoundry ?" in line, name
+
+
 def test_main_writes_evidence_and_logs_failures_without_details(
     demo: tuple,
     tmp_path: Path,
@@ -600,9 +683,7 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     source, fakes = demo
-    values = [SERVICE.tenant_id, DI_ENDPOINT, OPENAI_ENDPOINT, SERVICE.vision_deployment]
-    for name, value in zip(SERVICE_ENVIRONMENT.values(), values, strict=True):
-        monkeypatch.setenv(name, value)
+    set_targets(monkeypatch, SERVICE.vision_deployment)
     approval = tmp_path / "approval.json"
     write_json(approval, grants(source))
     args = [str(source), "--output", str(tmp_path / "ok"), "--pages", "1"]
@@ -617,14 +698,16 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     assert "example.invalid" not in caplog.text and str(source) not in caplog.text
 
     caplog.clear()
-    monkeypatch.delenv("AZURE_OPENAI_ENDPOINT")
+    monkeypatch.delenv(DEFAULT_TARGETS["endpoint_env"])
     with caplog.at_level(logging.ERROR):
         assert main([*bad, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
-    assert "AZURE_OPENAI_ENDPOINT" in caplog.text
+    assert DEFAULT_TARGETS["endpoint_env"] in caplog.text
 
     caplog.clear()
-    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", OPENAI_ENDPOINT)
-    monkeypatch.setenv("AZURE_VISION_DEPLOYMENT", "not a valid name https://leak.example.invalid")
+    monkeypatch.setenv(DEFAULT_TARGETS["endpoint_env"], OPENAI_ENDPOINT)
+    monkeypatch.setenv(
+        DEFAULT_TARGETS["deployment_env"], "not a valid name https://leak.example.invalid"
+    )
     with caplog.at_level(logging.ERROR):
         assert main([*bad, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
@@ -639,9 +722,7 @@ def test_a_rejected_request_is_a_known_outcome_and_a_clean_exit(
     fakes.parse.side_effect = BadRequestError(
         "synthetic", response=response, body={"code": "invalid_image"}
     )
-    values = [SERVICE.tenant_id, DI_ENDPOINT, OPENAI_ENDPOINT, SERVICE.vision_deployment]
-    for name, value in zip(SERVICE_ENVIRONMENT.values(), values, strict=True):
-        monkeypatch.setenv(name, value)
+    set_targets(monkeypatch, SERVICE.vision_deployment)
     approval = tmp_path / "approval.json"
     write_json(approval, grants(source))
     output = tmp_path / "recognized"
@@ -652,15 +733,29 @@ def test_a_rejected_request_is_a_known_outcome_and_a_clean_exit(
 
 
 def test_open_clients_builds_entra_clients_without_any_request() -> None:
+    dated = ServiceSettings(**TARGETS | {"vision_model": "gpt-4.1"})
+
     async def build() -> Any:
-        async with open_clients(SERVICE, Settings()) as (di_client, openai_client):
+        async with open_clients(dated, Settings()) as (di_client, openai_client):
             assert di_client._config.api_version == "2024-11-30"
             assert di_client._config.retry_policy.total_retries == 0
             transport = type(di_client._client._pipeline._transport).__name__
             assert transport == "AsyncioRequestsTransport"
             assert openai_client.max_retries == 0
-            assert openai_client._api_version == SERVICE.openai_api_version
+            assert openai_client._api_version == dated.openai_api_version
             assert not openai_client.is_closed()
+        return openai_client
+
+    assert asyncio.run(build()).is_closed()
+
+
+def test_open_clients_uses_the_v1_api_for_a_reasoning_model() -> None:
+    reasoning = ServiceSettings(**TARGETS | {"vision_model": "gpt-6-astra"})
+
+    async def build() -> Any:
+        async with open_clients(reasoning, Settings()) as (_, openai_client):
+            assert str(openai_client.base_url) == OPENAI_ENDPOINT.rstrip("/") + "/openai/v1/"
+            assert openai_client.max_retries == 0
         return openai_client
 
     assert asyncio.run(build()).is_closed()

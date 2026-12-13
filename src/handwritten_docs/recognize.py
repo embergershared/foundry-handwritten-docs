@@ -24,6 +24,7 @@ from azure.identity.aio import AzureCliCredential, get_bearer_token_provider
 from openai import (
     APIStatusError,
     AsyncAzureOpenAI,
+    AsyncOpenAI,
     ContentFilterFinishReasonError,
     LengthFinishReasonError,
     OpenAIError,
@@ -81,13 +82,22 @@ async def open_clients(service: ServiceSettings, settings: Settings) -> AsyncIte
             transport=AsyncioRequestsTransport(),
             retry_total=0,
         )
-        openai_client = AsyncAzureOpenAI(
-            azure_endpoint=service.openai_endpoint,
-            azure_ad_token_provider=get_bearer_token_provider(
-                credential, COGNITIVE_SERVICES_SCOPE
-            ),
-            api_version=service.openai_api_version,
-            max_retries=0,
+        token_provider = get_bearer_token_provider(credential, COGNITIVE_SERVICES_SCOPE)
+        # Reasoning models are called through the versionless v1 API, which carries
+        # `reasoning_effort`; the default model keeps its dated API version.
+        openai_client = (
+            AsyncOpenAI(
+                base_url=service.openai_endpoint.rstrip("/") + "/openai/v1/",
+                api_key=token_provider,
+                max_retries=0,
+            )
+            if service.openai_api_version == "v1"
+            else AsyncAzureOpenAI(
+                azure_endpoint=service.openai_endpoint,
+                azure_ad_token_provider=token_provider,
+                api_version=service.openai_api_version,
+                max_retries=0,
+            )
         )
         async with di_client, openai_client:
             yield di_client, openai_client
@@ -212,6 +222,8 @@ async def recognize_page(
                 PROMPT_VERSION,
                 service.vision_deployment,
                 service.openai_api_version,
+                service.vision_model,
+                service.vision_reasoning_effort,
                 service.max_units_per_page,
                 service.band_margin_points,
                 service.target_padding_points,
@@ -279,6 +291,7 @@ async def recognize_page(
             service.vision_rate_limit_retries,
             service.vision_rate_limit_max_wait_seconds,
             sleep,
+            service.vision_reasoning_effort,
         )
         folder = work / f"page-{number}-units"
         answers = []
@@ -413,8 +426,10 @@ async def recognize_pages(
             },
             "document_intelligence": {"api_version": settings.di_api_version, "model": DI_MODEL},
             "vision": {
+                "model_profile": service.vision_model,
                 "deployment": service.vision_deployment,
                 "api_version": service.openai_api_version,
+                "reasoning_effort": service.vision_reasoning_effort,
                 "prompt_version": PROMPT_VERSION,
                 "models": sorted({results[n]["vision"]["model"] for n in selected}),
             },

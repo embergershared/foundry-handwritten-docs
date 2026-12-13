@@ -180,7 +180,8 @@ function Get-ProfileFeatureFlags {
         [Parameter(Mandatory)] [psobject] $Template,
         [Parameter(Mandatory)] [string] $ProfileName,
         [hashtable] $Overrides = @{},
-        [bool] $EnableRoleAssignments = $true
+        [bool] $EnableRoleAssignments = $true,
+        [bool] $VisionComparison = $false
     )
 
     $json = if ($Overrides.Count -eq 0) { '{}' } else { $Overrides | ConvertTo-Json -Depth 4 -Compress }
@@ -196,6 +197,8 @@ function Get-ProfileFeatureFlags {
         enableEntraLogin        = $null
         enableShutdownSchedules = $null
         enableRoleAssignments   = $EnableRoleAssignments
+        # The vision model comparison (#29) is its own opt-in, off unless asked for.
+        visionComparison        = $VisionComparison
         featureOverridesBase64  = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))
     }
 
@@ -204,7 +207,8 @@ function Get-ProfileFeatureFlags {
             'deployNetwork', 'deployKeyVault', 'deployStorage', 'deployBastion',
             'deployWindowsVm', 'deployLinuxVm', 'deployNatGateway', 'deployEntraLogin',
             'deployShutdownSchedules', 'deployAnyVm', 'assignRoles',
-            'deployAiFoundry', 'deployDocumentIntelligence', 'deployAiSearch', 'deployEmbedding')) {
+            'deployAiFoundry', 'deployDocumentIntelligence', 'deployVisionComparison', 'deployAiSearch',
+            'deployEmbedding')) {
         $expression = $Template.variables.$name
         if ($null -eq $expression) {
             throw "infra/main.bicep no longer defines the variable '$name'."

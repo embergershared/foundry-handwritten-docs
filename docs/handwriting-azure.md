@@ -3,8 +3,8 @@
 The local CLI stages remain offline-only. These deployment assets prepare recognition
 resources for the separate, opt-in
 [live recognition stage](handwriting-poc.md#live-recognition-opt-in), which reads this
-environment's `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
-`AZURE_VISION_DEPLOYMENT` outputs. Provisioning them does **not** authorize uploading a
+environment's `AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` output and the default vision model's
+`AZURE_VISION_COMPARE_OPENAI_ENDPOINT` and `AZURE_VISION_GPT62_SOL_DEPLOYMENT` outputs. Provisioning them does **not** authorize uploading a
 document, running inference or claiming recognition quality: every run needs its own
 approval file. See [the deployment contract](../.azure/deployment-plan.md).
 
@@ -17,7 +17,9 @@ defaults to one resource group and monitoring only. Explicit `aiFoundry` and
 | Resource | Configuration |
 |---|---|
 | Foundry | AIServices S0, project, system identities, disabled key authentication |
-| Vision deployment | GPT-4.1 `2025-04-14`, regional Standard, 50 capacity units / 50,000 TPM |
+| Default vision deployment (#29) | GPT-6.2 Sol `2026-11-17` in a second Foundry account in `AZURE_VISION_COMPARISON_LOCATION`, US Data Zone Standard, 200 capacity units |
+| Earlier vision deployment | GPT-4.1 `2025-04-14` in the main account, regional Standard, 50 capacity units / 50,000 TPM |
+| Comparison deployments (opt-in, #29) | GPT-6 Astra and GPT-6.1 Sol in the main account; GPT-6.2 Astra in the second account; US Data Zone Standard, 200 capacity units each |
 | Document Intelligence | Single-service FormRecognizer S0, custom subdomain, Entra-only |
 | Operator RBAC | Account-scoped OpenAI User, project-scoped Azure AI User, DI-scoped Cognitive Services User |
 | Diagnostics | `AllMetrics` only to this environment's existing Log Analytics workspace |
@@ -95,10 +97,36 @@ roles to arbitrary directory users. Preflight reads model SKU metadata from
 capacity or requests a quota increase. Generic quota-provider availability is not
 proof that Cognitive Services model quota is available.
 
+## Vision model comparison
+
+The owner decided on 2026-12-12 that accuracy comes first for the vision model: compare the
+strongest vision models Foundry offers now, whatever their region or deployment type. None
+of them is offered as regional Standard in East US 2. The comparison is a separate opt-in,
+`AZURE_VISION_COMPARISON=true` (default `false`), except for GPT-6.2 Sol: measured the most
+accurate, it is the default vision model since #29 and deploys whenever Foundry does. All of
+them deploy as
+`AZURE_VISION_COMPARISON_SKU` (`DataZoneStandard`, the default: prompts may be processed
+anywhere in the US data zone, data at rest stays in the account's region; `GlobalStandard`
+is the only other value). GPT-6 Astra and GPT-6.1 Sol go into the main account; GPT-6.2
+Astra and Sol are not offered in East US 2, so a second Foundry account (Bicep module
+`ai-foundry-compare`, a name kept from the comparison so nothing is replaced) is composed in
+`AZURE_VISION_COMPARISON_LOCATION` (default `eastus`) with the same module: keys disabled, no
+network bypass, the same single-IPv4 firewall, the same operators' roles and metrics only.
+Each GPT-6 deployment gets `AZURE_VISION_COMPARISON_CAPACITY` units (default 200): a
+reasoning request is estimated at about 5,100 tokens, prompt plus its 4,000-token cap, so 30
+requests a minute need about 153,000 tokens a minute. Preflight checks each pinned model,
+version, deployment type, capacity limits and quota in its own region (GPT-6.2 Sol whenever
+Foundry is composed, the others with the opt-in), and substitutes nothing. The pinned GPT-4.1
+deployment stays in the main account, one setting away
+(`HANDWRITTEN_DOCS_VISION_MODEL=gpt-4.1`).
+
+Anthropic's models in Foundry are a planned follow-up for the same comparison; they are not
+available in the subscription used for this PoC, so none is composed here.
+
 Default environment values match the Bicep parameters. Model name/version/capacity
 are configurable but must pass availability, lifecycle and quota gates and the
-plan's approval; model version `latest` is forbidden. GPT-4.1 is a temporary baseline
-with advertised retirement on 2027-04-14; reassess by 2027-03-01. No automatic upgrade.
+plan's approval; model version `latest` is forbidden. GPT-4.1, the earlier default, has an
+advertised retirement on 2027-04-14; reassess by 2027-03-01. No automatic upgrade.
 
 ## Knowledge search opt-in
 

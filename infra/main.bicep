@@ -118,6 +118,19 @@ param visionModelVersion string = '2025-04-14'
 @minValue(1)
 param visionCapacity int = 50
 
+@description('Opt-in vision model comparison (#29): GPT-6 Astra, GPT-6.1 Sol and GPT-6.2 Astra next to the default GPT-6.2 Sol and GPT-4.1, each read by name through HANDWRITTEN_DOCS_VISION_MODEL.')
+param visionComparison bool = false
+@description('Deployment type for the GPT-6 models (the default GPT-6.2 Sol and the comparison ones): they are not offered as regional Standard. Prompts may be processed anywhere in the data zone.')
+@allowed([
+  'DataZoneStandard'
+  'GlobalStandard'
+])
+param visionComparisonSku string = 'DataZoneStandard'
+@description('Capacity units per GPT-6 deployment. A reasoning request is estimated at about 5,100 tokens (prompt plus a 4,000-token cap), so 30 requests a minute need about 153 units.')
+@minValue(1)
+param visionComparisonCapacity int = 200
+@description('Region of the second Foundry account, for the GPT-6.2 models (the default GPT-6.2 Sol among them) the main region does not offer.')
+param visionComparisonLocation string = 'eastus'
 // Knowledge search embeddings (docs/decisions/0002-knowledge-search.md): a multimodal model
 // for crop images, offered only as Global Standard (the one documented exception to regional
 // processing), and a regional text model that Search can vectorize queries with natively.
@@ -502,6 +515,7 @@ module aiFoundry './modules/ai-foundry/main.bicep' = if (deployAiFoundry) {
           capacity: visionCapacity
         }
       ],
+      visionComparison ? mainRegionComparisonDeployments : [],
       deployEmbedding
         ? [
             {
@@ -522,6 +536,78 @@ module aiFoundry './modules/ai-foundry/main.bicep' = if (deployAiFoundry) {
           ]
         : []
     )
+  }
+}
+
+// GPT-6 models (#29). Names are read back as outputs by the recognize stage
+// (src/handwritten_docs/config.py, VISION_MODELS); versions are pinned. GPT-6.2 Sol, the
+// default vision model, deploys with Foundry; the others only with the comparison opt-in.
+var mainRegionComparisonDeployments = [
+  {
+    name: 'handwriting-gpt-6-astra'
+    model: 'gpt-6-astra'
+    version: '2026-09-03'
+    sku: visionComparisonSku
+    capacity: visionComparisonCapacity
+  }
+  {
+    name: 'handwriting-gpt-6-1-sol'
+    model: 'gpt-6.1-sol'
+    version: '2026-09-29'
+    sku: visionComparisonSku
+    capacity: visionComparisonCapacity
+  }
+]
+var defaultVisionDeployment = {
+  name: 'handwriting-gpt-6-2-sol'
+  model: 'gpt-6.2-sol'
+  version: '2026-11-17'
+  sku: visionComparisonSku
+  capacity: visionComparisonCapacity
+}
+var secondRegionComparisonDeployments = [
+  {
+    name: 'handwriting-gpt-6-2-astra'
+    model: 'gpt-6.2-astra'
+    version: '2026-11-17'
+    sku: visionComparisonSku
+    capacity: visionComparisonCapacity
+  }
+]
+var deployVisionComparison = deployAiFoundry && visionComparison
+
+// GPT-6.2 is not offered in the main region: a second account with the same single-IPv4
+// firewall, Entra-only access and operator roles. It holds the default vision model, so it
+// deploys with Foundry; its module name predates that and is kept so no resource is replaced.
+module aiFoundryCompare './modules/ai-foundry/main.bicep' = if (deployAiFoundry) {
+  name: 'ai-foundry-compare'
+  scope: resourceGroup
+  params: {
+    name: globalName(
+      abbreviations.aiFoundry,
+      locationCodeFor(visionComparisonLocation),
+      subscriptionCode,
+      environmentName,
+      shortUniqueSuffix,
+      '-',
+      64
+    )
+    projectName: azName(
+      abbreviations.aiFoundryProject,
+      tenantCode,
+      locationCodeFor(visionComparisonLocation),
+      subscriptionCode,
+      environmentName,
+      ''
+    )
+    location: visionComparisonLocation
+    tags: tags
+    publicNetworkAccess: aiPublicNetworkAccess
+    allowedClientIpv4: aiAllowedClientIpv4
+    operatorPrincipalIds: operatorPrincipalIds
+    enableRoleAssignments: assignRoles
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsWorkspaceId
+    deployments: concat([defaultVisionDeployment], visionComparison ? secondRegionComparisonDeployments : [])
   }
 }
 
@@ -735,6 +821,13 @@ output AZURE_DOCUMENT_INTELLIGENCE_NAME string = deployDocumentIntelligence ? do
 output AZURE_VISION_DEPLOYMENT string = deployAiFoundry ? visionDeploymentName : ''
 output AZURE_VISION_MODEL string = deployAiFoundry ? visionModel : ''
 output AZURE_VISION_MODEL_VERSION string = deployAiFoundry ? visionModelVersion : ''
+output AZURE_VISION_COMPARE_OPENAI_ENDPOINT string = deployAiFoundry ? aiFoundryCompare!.outputs.openAiEndpoint : ''
+output AZURE_VISION_GPT6_ASTRA_DEPLOYMENT string = deployVisionComparison ? mainRegionComparisonDeployments[0].name : ''
+output AZURE_VISION_GPT61_SOL_DEPLOYMENT string = deployVisionComparison ? mainRegionComparisonDeployments[1].name : ''
+output AZURE_VISION_GPT62_ASTRA_DEPLOYMENT string = deployVisionComparison
+  ? secondRegionComparisonDeployments[0].name
+  : ''
+output AZURE_VISION_GPT62_SOL_DEPLOYMENT string = deployAiFoundry ? defaultVisionDeployment.name : ''
 output AZURE_SEARCH_ENDPOINT string = deployAiSearch ? aiSearch!.outputs.endpoint : ''
 output AZURE_SEARCH_NAME string = deployAiSearch ? aiSearch!.outputs.name : ''
 output AZURE_AI_MODELS_ENDPOINT string = deployEmbedding ? aiFoundry!.outputs.modelsEndpoint : ''
