@@ -425,8 +425,41 @@ On the measured page, applied to the two `literal-v4` runs above (no new service
   row above as written on the page. An order flag on a right reading points at the document,
   not at the reading; in both runs those two cells were misread anyway and flagged as not
   being page numbers.
-- The context line in the vision request (`HANDWRITTEN_DOCS_PAGE_PROFILES=on`) needs live
-  runs on the measured page before it can be kept on; until then it stays off.
+
+The context line in the vision request was then measured live on 2026-12-12: the measured
+page four times in a row, each profile with `HANDWRITTEN_DOCS_PAGE_PROFILES` off then on
+(`literal-v4`, `gpt-4.1-2025-04-14`, 82 units each; 62 units got a context at 144 dpi, 64 at
+300 dpi). Scored as in [Vision pass measured](#vision-pass-measured):
+
+| Profile, page profiles | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Flags on wrong / right readings | Prompt tokens | Seconds |
+|---|---|---|---|---|---|---|---|
+| `144dpi`, off | 54/79 | 59/79 | 68/79 | 46 (45) | 4 / 0 | 85,936 | 171 |
+| `144dpi`, on | **57/79** | **60/79** | 69/79 | 47 (47) | 2 / 2 | 89,866 | 171 |
+| `300dpi-ocrhighres`, off | 59/79 | **65/79** | **69/79** | 50 (50) | 5 / 1 | 99,876 | 173 |
+| `300dpi-ocrhighres`, on | **60/79** | 64/79 | 68/79 | **52 (52)** | 4 / 2 | 103,926 | 178 |
+
+| Column (rows) | `144dpi` wrong→right / right→wrong | `300dpi-ocrhighres` wrong→right / right→wrong |
+|---|---|---|
+| DESCRIPTION (21) | 2 / 0 | 2 / 1 |
+| REVISION (20) | 1 / 0 | 0 / 0 |
+| PAGE (21) | 1 / 2 | 1 / 1 |
+| Outside the table, no context (17) | 1 / 0 | 0 / 0 |
+
+- The context gains 3 and 1 exact rows. The same rows move in both profiles, so it is not only
+  run-to-run noise: section titles in capitals are kept in capitals, a three-digit page number
+  read as letters is read right, and a two-letter REVISION cell is read whole.
+- It also costs rows, in the PAGE column: a page number 1 read as a roman numeral in both
+  profiles, and a 2 read as a letter. The wording mentions roman numerals, which pulls single
+  digits toward them.
+- A wrong reading that now fits the pattern escapes the checks: flags on wrong readings drop
+  from 4 to 2 and from 5 to 4. The extra flags on right readings are the two page numbers that
+  are out of order on the page itself, now read right.
+- About 4,000 more prompt tokens a page (about 5%), no change in time. The row "outside the
+  table" moving with no change in its requests shows the noise of one run: about one row.
+- DI itself read 59 and 60 rows exactly on this day, against 65 and 63 on 2026-12-10, with the
+  same inputs: DI's output also varies between runs.
+- The switch stays off by default: the gain is small and comes with a loss the wording causes.
+
 
 ## Validation and empirical limitations
 
