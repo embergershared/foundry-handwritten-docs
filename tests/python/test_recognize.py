@@ -358,6 +358,8 @@ def test_the_default_profile_is_300_dpi_with_ocr_high_resolution(
         "profile": "300dpi-ocrhighres",
         "render_dpi": 300,
         "di_features": ["ocrHighResolution"],
+        "page_profiles": True,
+        "profile_version": PROFILE_VERSION,
     }
 
 
