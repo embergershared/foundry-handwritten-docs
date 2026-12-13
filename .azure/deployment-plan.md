@@ -27,6 +27,28 @@ deployment after target decisions, plan approval and required validation; it doe
 authorize document upload or unrelated services. Subsequent explicit network choices
 are recorded below.
 
+## Knowledge search extension (proposed, not provisioned)
+
+Issue #46, decision [ADR 0002](../docs/decisions/0002-knowledge-search.md). Status: **code and
+`azd provision --preview` only. Provisioning, any index upload and any agent deployment need a
+separate explicit approval.**
+
+| Component | Proposed configuration |
+|---|---|
+| Feature override | `aiSearch` (requires `aiFoundry`); off in every profile |
+| Azure AI Search | Basic, 1 replica/partition, semantic ranker `free`, keys disabled, system identity, firewall bypass `None` |
+| Network security perimeter | Enforced association of Search; inbound rules: the approved workstation IPv4 `/32` and this subscription (the Foundry hosted agent's managed identity). Public access is `SecuredByPerimeter` only when AI public access is approved |
+| Embedding deployment | `knowledge-embedding`: `Cohere-Embed-V5-Pro` version `1`, **Global Standard** (only SKU offered; documented data-processing exception), capacity 100, no automatic upgrade |
+| Foundry firewall | Bypass `AzureServices` while knowledge search is on, so the Search identity can call the embedding and chat deployments; still one workstation IPv4 |
+| Roles | Operators: Search Service Contributor and Search Index Data Contributor on Search, Cognitive Services User on the Foundry account. Search identity: Cognitive Services User on the Foundry account |
+| Outputs | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_NAME`, `AZURE_AI_MODELS_ENDPOINT`, `AZURE_EMBEDDING_DEPLOYMENT`, `AZURE_EMBEDDING_MODEL`, `AZURE_EMBEDDING_MODEL_VERSION`; no keys |
+| Later phases | Knowledge source, knowledge base, toolbox connection, container registry, hosted agent and its Search Index Data Reader grant (#50); local page client (#51) |
+| Idle cost | Search Basic USD 0.101/hour in East US 2 (public retail price checked 2026-12-13), about USD 74/month; embeddings and agent runs per use |
+
+Preflight adds: `aiSearch` needs `aiFoundry`; the embedding deployment name, pinned model version
+(never `latest`), positive capacity and `basic`/`standard` tier; the pinned model offered in the
+region with its Global Standard SKU, not retired, and enough Global Standard quota.
+
 ## Target
 
 | Item | Value |
@@ -54,7 +76,7 @@ are recorded below.
 | Operator access | OpenAI User at Foundry account; Azure AI User at project; Cognitive Services User at DI account; explicit current operator only |
 | Monitoring | Existing Log Analytics/Application Insights core module, 30-day retention and 1-GB/day ingestion cap; metrics-only AI diagnostics |
 | Outputs | DI endpoint, OpenAI endpoint, Foundry project endpoint, deployment name/model/version; no keys, credentials or connection strings |
-| Excluded | Storage, queues, hosting, Search, Key Vault, Bastion, VMs, NAT and private endpoint infrastructure |
+| Excluded | Storage, queues, hosting, Key Vault, Bastion, VMs, NAT and private endpoint infrastructure. Search is added only by the separate knowledge search opt-in below |
 
 Names use the shared naming functions and catalog. Add the CAF document-intelligence
 abbreviation/name rule to the shared catalog, not a second naming algorithm. Keep
