@@ -12,7 +12,13 @@ from urllib.parse import urlparse
 from azure.ai.documentintelligence.aio import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
 from azure.core.exceptions import HttpResponseError, ServiceRequestError
-from openai import AsyncAzureOpenAI, LengthFinishReasonError, RateLimitError
+from openai import (
+    AsyncAzureOpenAI,
+    BadRequestError,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+    RateLimitError,
+)
 from pydantic import Field
 
 from .models import Record
@@ -73,6 +79,9 @@ class RecognitionAuthorization(Record):
 
 CONTRADICTION_REASON = "vision answer contradicted itself: its empty flag and its text disagree"
 TRUNCATED_REASON = "vision answer was cut off at the output limit: no vision reading"
+FILTERED_REASON = "vision request blocked by the content filter: no vision reading"
+# Error codes Azure OpenAI gives a request whose input the content filter blocks (HTTP 400).
+FILTERED_CODES = frozenset({"content_filter", "content_policy_violation"})
 
 
 class UnitResponse(Record):
@@ -108,14 +117,23 @@ def truncated(completion: Any) -> UnitReading:
     At temperature 0 the same unit runs to the limit on every rerun (a repeating answer), so
     failing would stop every run there. Saved like any answer, so it is never sent again.
     """
+    return no_reading(TRUNCATED_REASON, completion)
+
+
+def no_reading(reason: str, completion: Any = None) -> UnitReading:
+    """No vision reading for a unit, with the reason that sends its item to review (#42).
+
+    For an answer that will not change on a rerun: cut off at the output limit, or blocked by
+    the content filter (its input or its answer; a blocked input is a 400 and has no usage).
+    """
     usage = getattr(completion, "usage", None)
     return UnitReading(
         empty=True,
         text="",
         kind="unknown",
-        uncertainty=[TRUNCATED_REASON],
+        uncertainty=[reason],
         alternatives=[],
-        model=getattr(completion, "model", ""),
+        model=getattr(completion, "model", "") or "",
         usage=usage.model_dump() if usage else {},
     )
 
@@ -263,6 +281,12 @@ class FoundryVision:
                 break
             except LengthFinishReasonError as error:
                 return truncated(error.completion)
+            except ContentFilterFinishReasonError:
+                return no_reading(FILTERED_REASON)
+            except BadRequestError as error:
+                if error.code not in FILTERED_CODES:
+                    raise
+                return no_reading(FILTERED_REASON)
             except RateLimitError as error:
                 # A 429 was not processed: resending cannot bill or answer twice.
                 if attempt == self.retries:
@@ -278,6 +302,8 @@ class FoundryVision:
         choice = completion.choices[0]
         if choice.finish_reason == "length" and not choice.message.refusal:
             return truncated(completion)
+        if choice.finish_reason == "content_filter":
+            return no_reading(FILTERED_REASON, completion)
         if choice.finish_reason != "stop" or choice.message.refusal:
             raise ValueError("vision refused or stopped early; do not cache as successful")
         parsed = choice.message.parsed

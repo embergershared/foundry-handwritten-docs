@@ -17,7 +17,12 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from openai import APIConnectionError, ContentFilterFinishReasonError, LengthFinishReasonError
+from openai import (
+    APIConnectionError,
+    BadRequestError,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+)
 from openai.lib._parsing._completions import type_to_response_format_param
 from PIL import Image
 
@@ -41,6 +46,7 @@ from handwritten_docs.recognize import (
 )
 from handwritten_docs.services import (
     CONTRADICTION_REASON,
+    FILTERED_REASON,
     TRUNCATED_REASON,
     Authorization,
     RecognitionAuthorization,
@@ -295,15 +301,22 @@ def test_a_contradicting_answer_does_not_stop_the_run_and_goes_to_review(
     assert fakes.parse.call_count == len(UNITS)
 
 
-def test_a_truncated_answer_does_not_stop_the_run_and_goes_to_review(
-    demo: tuple, tmp_path: Path
+@pytest.mark.parametrize(
+    "error,reason",
+    [
+        (lambda: LengthFinishReasonError(completion=completion("L003", "")), TRUNCATED_REASON),
+        (lambda: ContentFilterFinishReasonError(), FILTERED_REASON),
+    ],
+)
+def test_a_truncated_or_filtered_answer_does_not_stop_the_run_and_goes_to_review(
+    demo: tuple, tmp_path: Path, error: Any, reason: str
 ) -> None:
     source, fakes = demo
 
     async def runaway(**kwargs: Any) -> SimpleNamespace:
         unit = unit_of(SimpleNamespace(kwargs=kwargs))
-        if unit == "L003":  # runs to the output limit on every rerun (#42)
-            raise LengthFinishReasonError(completion=completion(unit, ""))
+        if unit == "L003":  # the same on every rerun (#42)
+            raise error()
         return completion(unit, fakes.readings[unit])
 
     fakes.parse.side_effect = runaway
@@ -313,7 +326,7 @@ def test_a_truncated_answer_does_not_stop_the_run_and_goes_to_review(
     assert fakes.parse.call_count == len(UNITS)
     analysis = analyze(source, output / "evidence.json", tmp_path / "run", "1", Settings())
     line = {tuple(a.word_indexes): a for a in analysis.pages[0].annotations}[(2,)]
-    assert line.text == "42 mm" and TRUNCATED_REASON in line.reasons
+    assert line.text == "42 mm" and reason in line.reasons
 
 
 def test_an_empty_answer_on_missed_ink_keeps_the_ink_flag(demo: tuple, tmp_path: Path) -> None:
@@ -615,12 +628,15 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
 
 
-def test_a_content_filter_block_is_a_known_outcome_and_a_clean_exit(
+def test_a_rejected_request_is_a_known_outcome_and_a_clean_exit(
     demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A truncated answer is no failure: it is saved as no reading (#42, test above).
+    # A truncated or filtered answer is no failure: it is saved as no reading (#42, above).
     source, fakes = demo
-    fakes.parse.side_effect = ContentFilterFinishReasonError()
+    response = httpx.Response(400, request=httpx.Request("POST", "https://example.invalid/"))
+    fakes.parse.side_effect = BadRequestError(
+        "synthetic", response=response, body={"code": "invalid_image"}
+    )
     values = [SERVICE.tenant_id, DI_ENDPOINT, OPENAI_ENDPOINT, SERVICE.vision_deployment]
     for name, value in zip(SERVICE_ENVIRONMENT.values(), values, strict=True):
         monkeypatch.setenv(name, value)
