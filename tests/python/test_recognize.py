@@ -49,8 +49,9 @@ TARGETS = {
     "openai_endpoint": OPENAI_ENDPOINT,
     "vision_deployment": "synthetic-deployment",
 }
-# The default profile renders at the analysis dpi with no add-on.
-SERVICE = ServiceSettings(**TARGETS)
+# Most tests render at the analysis dpi with no add-on (profile 144dpi); the default profile
+# (300dpi-ocrhighres) is checked on its own.
+SERVICE = ServiceSettings(**TARGETS, recognition_profile="144dpi")
 HIGH_RESOLUTION = ServiceSettings(**TARGETS, recognition_profile="300dpi-ocrhighres")
 # The synthetic page: a printed heading, three handwritten DI lines and one drawing DI does
 # not read. Every DI line is a unit, whatever DI's handwriting label.
@@ -283,13 +284,28 @@ def test_an_empty_answer_on_missed_ink_keeps_the_ink_flag(demo: tuple, tmp_path:
     )
 
 
-def test_the_default_profile_is_144_dpi_without_add_ons(demo: tuple, tmp_path: Path) -> None:
+def test_the_default_profile_is_300_dpi_with_ocr_high_resolution(
+    demo: tuple, tmp_path: Path
+) -> None:
     source, fakes = demo
-    assert (SERVICE.recognition_profile, SERVICE.render_dpi, SERVICE.di_features) == (
-        "144dpi",
-        144,
-        (),
+    default = ServiceSettings(**TARGETS)
+    assert (default.recognition_profile, default.render_dpi, default.di_features) == (
+        "300dpi-ocrhighres",
+        300,
+        ("ocrHighResolution",),
     )
+    evidence = run(source, tmp_path / "recognized", fakes, service=default)
+    assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == ["ocrHighResolution"]
+    assert evidence["provenance"]["recognition"] == {
+        "profile": "300dpi-ocrhighres",
+        "render_dpi": 300,
+        "di_features": ["ocrHighResolution"],
+    }
+
+
+def test_the_144_dpi_profile_renders_without_add_ons(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    assert (SERVICE.render_dpi, SERVICE.di_features) == (144, ())
     evidence = run(source, tmp_path / "recognized", fakes)
     assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == []
     assert evidence["provenance"]["recognition"] == {
@@ -482,18 +498,18 @@ def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPa
     loaded = load_service_settings()
     assert loaded.openai_endpoint == OPENAI_ENDPOINT
     assert (loaded.recognition_profile, loaded.render_dpi, loaded.di_features) == (
-        "144dpi",
-        144,
-        (),
+        "300dpi-ocrhighres",
+        300,
+        ("ocrHighResolution",),
     )
     variable = SERVICE_OPTIONS["recognition_profile"]
-    monkeypatch.setenv(variable, " 300dpi-ocrhighres ")
+    monkeypatch.setenv(variable, " 144dpi ")
     loaded = load_service_settings()
-    assert (loaded.render_dpi, loaded.di_features) == (300, ("ocrHighResolution",))
+    assert (loaded.render_dpi, loaded.di_features) == (144, ())
     monkeypatch.setenv(variable, "")
-    assert load_service_settings().recognition_profile == "144dpi"
+    assert load_service_settings().recognition_profile == "300dpi-ocrhighres"
     monkeypatch.setenv(variable, "600dpi")
-    with pytest.raises(ValueError, match="144dpi, 300dpi-ocrhighres"):
+    with pytest.raises(ValueError, match="300dpi-ocrhighres, 144dpi"):
         load_service_settings()
 
 

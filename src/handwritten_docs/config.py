@@ -58,10 +58,11 @@ def load_settings(path: Path | None = None) -> Settings:
 
 # Named recognition inputs: the page image sent to DI and the vision model. Switch with
 # HANDWRITTEN_DOCS_RECOGNITION_PROFILE to compare runs (docs/handwriting-poc.md, "Recognition
-# inputs measured"). The first one is the default; a new profile is one more entry here.
+# inputs measured"). The first one is the default (it reads the measured page best, #43); a new
+# profile is one more entry here.
 RECOGNITION_PROFILES: dict[str, dict[str, Any]] = {
-    "144dpi": {"render_dpi": 144, "di_features": ()},
     "300dpi-ocrhighres": {"render_dpi": 300, "di_features": ("ocrHighResolution",)},
+    "144dpi": {"render_dpi": 144, "di_features": ()},
 }
 DEFAULT_RECOGNITION_PROFILE = next(iter(RECOGNITION_PROFILES))
 
