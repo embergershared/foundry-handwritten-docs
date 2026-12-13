@@ -553,10 +553,12 @@ def test_unit_limit_fails_before_the_vision_call(demo: tuple, tmp_path: Path) ->
 def test_offline_stages_load_no_network_clients() -> None:
     code = (
         "import sys; sys.path.insert(0, 'src');"
-        "import handwritten_docs.cli, handwritten_docs.pipeline, handwritten_docs.demo;"
+        "import handwritten_docs.cli, handwritten_docs.pipeline, handwritten_docs.demo,"
+        " handwritten_docs.corpus;"
         "bad = [m for m in sys.modules if m.startswith(('openai', 'azure.identity',"
-        " 'azure.ai.documentintelligence', 'handwritten_docs.services',"
-        " 'handwritten_docs.recognize'))];"
+        " 'azure.ai.documentintelligence', 'azure.search', 'httpx',"
+        " 'handwritten_docs.services', 'handwritten_docs.recognize',"
+        " 'handwritten_docs.index'))];"
         "print(bad); sys.exit(1 if bad else 0)"
     )
     result = subprocess.run(
