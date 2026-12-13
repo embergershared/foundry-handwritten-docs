@@ -6,6 +6,7 @@ from pathlib import Path
 from .config import Settings
 from .extraction import attach_structure, parse_di, reconcile
 from .ink import unrecognized_ink
+from .layout import apply_profile
 from .models import (
     Analysis,
     Annotation,
@@ -76,7 +77,7 @@ def analyze(
     if set(mapped) != set(selected) or len(mapped) != len(evidence["pages"]):
         raise ValueError("duplicate or mismatched evidence source pages")
     config_hash = digest([settings, font(settings)[1], runtime_identity()])
-    key = digest([source_hash, digest(evidence), config_hash, selected, "pipeline-v2"])
+    key = digest([source_hash, digest(evidence), config_hash, selected, "pipeline-v3"])
     cache = output / "cache" / f"{key}.json"
     if cache.exists():
         stored = read_json(cache, settings.max_json_bytes)
@@ -116,6 +117,7 @@ def analyze(
             raise ValueError("vision cannot attest local protection inspection")
         annotations = reconcile(words, vision, geom, settings)
         attach_structure(annotations, entry["di"], geom)
+        layout = apply_profile(annotations, words, entry["di"], geom, settings)
         review = entry["local_review"]
         if set(review) != {"reviewer", "protection_complete", "ocr_complete", "protected"}:
             raise ValueError("invalid local inspection attestation")
@@ -148,6 +150,7 @@ def analyze(
                 ocr_complete=review["ocr_complete"],
                 tables=entry["di"].get("tables", []),
                 formulas=entry["di"]["pages"][0].get("formulas", []),
+                layout=layout,
             )
         )
         image.close()

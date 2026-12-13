@@ -31,6 +31,9 @@ class Settings(BaseModel):
     ink_spot_max_width_fraction: float = Field(default=0.3, gt=0, le=1)
     ink_spot_word_padding_points: float = Field(default=1.5, ge=0, le=12)
     ink_spot_link_points: float = Field(default=1, gt=0, le=6)
+    # Table-of-contents profile (layout.py): a row's indent level starts a new level where its
+    # left edge is more than this far right of the previous one.
+    toc_indent_points: float = Field(default=8, gt=0, le=72)
     ocr_threshold: float = Field(default=0.99, ge=0, le=1)
     style_threshold: float = Field(default=0.99, ge=0, le=1)
     calibration_id: str | None = None
