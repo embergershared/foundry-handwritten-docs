@@ -268,9 +268,9 @@ The vision pass (prompt `literal-v4`):
 
 - **Units.** One per DI line, whatever DI's handwriting label, one per word in no DI line,
   and one per spot of ink no DI word covers (the missed-ink detector). Every line is read
-  because, on a page written by hand, DI labels short marks ("A", "40") as printed at 300
-  dpi with `ocrHighResolution`; a reading that covers words DI labels printed stays
-  review-only (never removal geometry). On the first measured page that is about 80 units.
+  because, on a page written by hand, DI labels short marks (single letters, two-digit
+  numbers) as printed at 300 dpi with `ocrHighResolution`; a reading that covers words DI
+  labels printed stays review-only (never removal geometry). On the first measured page that is about 80 units.
 - **One request per unit.** The image is the page's full-width row band at the profile's
   resolution, `band_margin_points` (12) above and below the unit, with the unit marked by a
   red rectangle `target_padding_points` (2) outside its ink, and the unit's ID. The model is

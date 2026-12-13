@@ -34,9 +34,9 @@ def line_units(raw: dict[str, Any], words: list[Word]) -> list[Unit]:
     """One unit per DI line, whatever DI's handwriting label; a word in no line gets its own.
 
     A word belongs to the first line whose spans contain it. Every line is read: on a page
-    written by hand, DI labels short marks ("A", "40") as printed at higher resolutions, and a
-    pass over handwritten lines only would never read them. `reconcile` keeps a reading that
-    covers printed-labelled words review-only.
+    written by hand, DI labels short marks (single letters, two-digit numbers) as printed at
+    higher resolutions, and a pass over handwritten lines only would never read them.
+    `reconcile` keeps a reading that covers printed-labelled words review-only.
     """
     claimed: set[int] = set()
     groups: list[list[int]] = []
