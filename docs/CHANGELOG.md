@@ -41,6 +41,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Repository created from
   [embergershared/azd-private-starter-template](https://github.com/embergershared/azd-private-starter-template).
 
+### Changed
+- Live recognition: `300dpi-ocrhighres` (300 dpi with Document Intelligence's paid `ocrHighResolution`
+  add-on) is the default recognition profile, as it reads the measured page best on every count; a run
+  without `HANDWRITTEN_DOCS_RECOGNITION_PROFILE` now uses it. `144dpi` stays available with the variable.
+  An output folder holding a page recognized with the old default is refused: use a new folder or set
+  `144dpi` (#43).
+
 ### Fixed
 - Docs: the measured-page scores are re-measured against the corrected reference transcription
   (six rows still held the 144 dpi Document Intelligence misreadings). Document Intelligence reads

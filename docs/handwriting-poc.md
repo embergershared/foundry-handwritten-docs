@@ -240,12 +240,15 @@ What DI and the vision model see is a named profile, chosen with the optional
 
 | Profile | Page image sent to both services | DI add-ons |
 |---|---|---|
-| `144dpi` (default) | 144 dpi | none |
-| `300dpi-ocrhighres` | 300 dpi | `ocrHighResolution` (paid add-on) |
+| `300dpi-ocrhighres` (default) | 300 dpi | `ocrHighResolution` (paid add-on) |
+| `144dpi` | 144 dpi | none |
 
-Both scored well on the first measured page, each better on different rows (see
-[Recognition inputs measured](#recognition-inputs-measured)), so tuning runs a page with one,
-then the other, into two output folders and compares them. The profile, render dpi and
+`300dpi-ocrhighres` reads the measured page best on every count against the corrected reference
+(see [Recognition inputs measured](#recognition-inputs-measured)), so it is the default (#43). Each
+still reads some rows the other misses, so tuning runs a page with one, then the other, into two
+output folders and compares them. A run without the variable renders at 300 dpi with the add-on;
+an output folder that already holds a page recognized with `144dpi` is refused, so use a new
+folder or set `144dpi`. The profile, render dpi and
 add-ons are recorded in `evidence.json` under `provenance.recognition`. A new profile is one
 entry in `RECOGNITION_PROFILES` in `config.py`; an unknown name fails before any call. The
 analysis raster keeps its own `dpi`: DI and vision coordinates are scaled by page size, so
@@ -272,9 +275,9 @@ already holding the page with other inputs is refused); remove the variable to g
 the default:
 
 ```powershell
-$env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '300dpi-ocrhighres'
-.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>-300dpi-ocrhighres
-.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>-300dpi-ocrhighres\evidence.json --output artifacts\<run>-300dpi-ocrhighres
+$env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '144dpi'
+.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>-144dpi
+.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>-144dpi\evidence.json --output artifacts\<run>-144dpi
 Remove-Item Env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE
 ```
 
@@ -334,18 +337,18 @@ its box match the reference exactly.
 
 | Render dpi, DI add-ons | Exact rows | Character accuracy | Text on blank rows | Single-letter cells read | Prompt tokens |
 |---|---|---|---|---|---|
-| 144, none (profile `144dpi`, default) | 59/79 | 95.9% | 1/5 | 0/6 | 10,463 |
+| 144, none (profile `144dpi`) | 59/79 | 95.9% | 1/5 | 0/6 | 10,463 |
 | 200, none | 45/79 | 93.6% | 1/5 | 0/6 | 9,763 |
 | 300, none | **60/79** | **96.0%** | 3/5 | 0/6 | 11,474 |
-| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`) | **60/79** | **96.0%** | **0/5** | **2/6** | 11,511 |
+| 300, `ocrHighResolution` (profile `300dpi-ocrhighres`, default) | **60/79** | **96.0%** | **0/5** | **2/6** | 11,511 |
 
 - 200 dpi is clearly worse, and 300 dpi without the add-on puts the most text on blank areas.
 - 300 dpi with `ocrHighResolution` reads one row more than 144 dpi (tied with 300 dpi without
   the add-on), is the only one that read any of the single-letter cells DI otherwise leaves
   empty, the only one that put no text on blank areas, and left the fewest table cells empty
   where the page has writing (4, against 7 at 144 dpi). Each still reads rows the other misses.
-  Both are kept as profiles so later changes can be measured with each; 144 dpi is still the
-  default, and switching it is a separate decision.
+  Both are kept as profiles so later changes can be measured with each; 300 dpi with the
+  add-on is the default since #43.
 - Seventeen rows are wrong in both: four single-letter cells left empty and the same word-level
   misreads. Changing the image does not fix them; the per-line vision pass (#27) is meant to.
 - The reference was pre-filled from the 144 dpi run. On 2026-12-12 six rows that still held that
