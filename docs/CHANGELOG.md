@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Live recognition: the vision model now reads every Document Intelligence line and every
+  flagged missed-ink spot, each in its own request (prompt `literal-v4`), so every review item
+  carries an independent second reading; on the measured page it is right on 53 to 57 of 79
+  rows, against none before. Requests are paced to the deployment's limit, rate limits are
+  retried, and a rerun sends only the readings still missing (#27).
 - Live recognition: two named recognition profiles, `144dpi` (default) and `300dpi-ocrhighres`
   (300 dpi with Document Intelligence's `ocrHighResolution` add-on), switched with
   `HANDWRITTEN_DOCS_RECOGNITION_PROFILE` and recorded in `evidence.json`; their scores on a
