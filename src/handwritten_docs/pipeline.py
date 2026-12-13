@@ -3,6 +3,8 @@
 from importlib.metadata import version
 from pathlib import Path
 
+from PIL import Image
+
 from .config import Settings
 from .extraction import attach_structure, parse_di, reconcile
 from .ink import unrecognized_ink
@@ -19,7 +21,7 @@ from .models import (
 )
 from .pdf import geometry, open_pdf, render
 from .repeats import flag_repeats
-from .safety import font, mask_region
+from .safety import MaskResult, font, mask_region
 from .storage import digest, file_hash, read_json, select_pages, write_json
 
 
@@ -185,6 +187,47 @@ def verify_analysis(source: Path, analysis: Analysis, settings: Settings) -> Non
 
 def binding(analysis: Analysis, annotation: dict, mask_hash: str, text: str) -> str:
     return digest([digest(analysis), annotation, mask_hash, text])
+
+
+def checked_decisions(
+    source: Path, analysis: Analysis, review: Review, settings: Settings
+) -> dict[str, Decision]:
+    """The review gate export and indexing share: same source, settings and analysis.
+
+    Returns every decision by annotation ID; each one's binding is checked per page with
+    `bound_annotations`, since that needs the rendered page.
+    """
+    verify_analysis(source, analysis, settings)
+    if review.analysis_sha256 != digest(analysis):
+        raise ValueError("review belongs to another analysis")
+    decisions = {d.annotation_id: d for d in review.decisions}
+    expected = {a.id for p in analysis.pages for a in p.annotations}
+    if set(decisions) != expected:
+        raise ValueError("review decisions must exactly match all annotation IDs")
+    return decisions
+
+
+def bound_annotations(
+    analysis: Analysis,
+    page: PageAnalysis,
+    image: Image.Image,
+    decisions: dict[str, Decision],
+    settings: Settings,
+) -> list[tuple[Annotation, Decision, MaskResult]]:
+    """Each annotation of a page with its decision and mask, once the binding still matches.
+
+    A decision is tied to its reading, the page raster's ink mask and the reviewed text: any
+    change since the review makes it stale, and nothing downstream may use it.
+    """
+    bound = []
+    for annotation in page.annotations:
+        decision = decisions[annotation.id]
+        mask = mask_region(image, page, annotation, settings)
+        expected = binding(analysis, annotation.model_dump(), mask.sha256, decision.text)
+        if decision.binding != expected:
+            raise ValueError("stale approval binding: source/content/geometry/mask/config changed")
+        bound.append((annotation, decision, mask))
+    return bound
 
 
 def create_review(

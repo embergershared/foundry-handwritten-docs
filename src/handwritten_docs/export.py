@@ -16,8 +16,8 @@ from .config import Settings
 from .extraction import normalized, plain_prose
 from .models import Analysis, Annotation, Decision, PageAnalysis, Review
 from .pdf import open_pdf, render
-from .pipeline import binding, protect_output, verify_analysis
-from .safety import MaskResult, clean, fit, font, font_notice, mask_region
+from .pipeline import bound_annotations, checked_decisions, protect_output
+from .safety import MaskResult, clean, fit, font, font_notice
 from .storage import digest, write_json
 
 
@@ -160,13 +160,7 @@ def export_pdf(
     settings: Settings,
 ) -> dict:
     protect_output(source, output)
-    verify_analysis(source, analysis, settings)
-    if review.analysis_sha256 != digest(analysis):
-        raise ValueError("review belongs to another analysis")
-    decisions = {d.annotation_id: d for d in review.decisions}
-    expected = {a.id for p in analysis.pages for a in p.annotations}
-    if set(decisions) != expected:
-        raise ValueError("review decisions must exactly match all annotation IDs")
+    decisions = checked_decisions(source, analysis, review, settings)
     output.mkdir(parents=True, exist_ok=True)
     destination = output / "replacement.pdf"
     if source.resolve() == destination.resolve():
@@ -186,19 +180,9 @@ def export_pdf(
         combined = np.zeros((image.height, image.width), dtype=bool)
         replacements = []
         page_entries = []
-        for annotation in page.annotations:
-            decision = decisions[annotation.id]
-            mask = mask_region(image, page, annotation, settings)
-            expected_binding = binding(
-                analysis,
-                annotation.model_dump(),
-                mask.sha256,
-                decision.text,
-            )
-            if decision.binding != expected_binding:
-                raise ValueError(
-                    "stale approval binding: source/content/geometry/mask/config changed"
-                )
+        for annotation, decision, mask in bound_annotations(
+            analysis, page, image, decisions, settings
+        ):
             status, reasons = eligibility(annotation, decision, mask, settings)
             if status == "replaced" and not page.ocr_complete:
                 status, reasons = "blocked", ["complete retained OCR not locally attested"]
