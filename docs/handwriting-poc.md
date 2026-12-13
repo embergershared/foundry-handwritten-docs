@@ -376,6 +376,30 @@ rows where DI and vision read the same, and how many of those are right.
 - Each page takes about 3 minutes (paced to 30 requests a minute, no 429 seen) and about
   86,000 to 100,000 prompt tokens, against about 10,500 for the single request.
 
+#### Repeated-word check measured
+
+The same page, reference and `literal-v4` runs, re-analyzed offline (no new service calls) with
+the repeated-word check. A row counts as flagged when a flagged item is centred in its box.
+
+| Profile | Items flagged | Agreed and right rows flagged | Disagreeing rows flagged | Right spelling offered | Agreed but wrong rows caught |
+|---|---|---|---|---|---|
+| `144dpi` | 4 | **0**/46 | 4 | **4** of 4 | 0/1 |
+| `300dpi-ocrhighres` | 7 | **0**/50 | 7 | 3 of 7 | 0/1 |
+
+- No false flag on a row both readings got right, so the check takes no row away from a
+  later acceptance-without-review rule (#33). A first version that offered any close spelling,
+  including one reader's misspelling, flagged 2 to 4 of those rows; offering only spellings
+  both readings agree on removed them.
+- It flags a short acronym that DI misread in one of its occurrences and offers the agreed
+  spelling (three letters: with `repeat_min_length` at 4 it was missed, so the default is 3).
+  On both profiles the one agreed-but-wrong row is not a repeated word, so nothing catches it
+  here.
+- At 300 dpi, both readings read the same word the same wrong way in one item, so that
+  spelling is agreed on too: 3 flagged rows are offered only that wrong spelling, and 2 are
+  offered both. Nothing is chosen; the reviewer decides.
+- The rules (length limits, plural skip, edge punctuation) are fitted to one page: they are
+  settings, and the figures are provisional until more labelled pages are scored (#32).
+
 Use existing authorized resources first and least-privilege DI/OpenAI data-plane roles.
 The opt-in azd composition in [handwriting-azure.md](handwriting-azure.md) prepares
 Foundry with a pinned vision deployment and Document Intelligence. It has no AI private
