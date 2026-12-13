@@ -471,15 +471,18 @@ module aiFoundry './modules/ai-foundry/main.bicep' = if (deployAiFoundry) {
     operatorPrincipalIds: operatorPrincipalIds
     enableRoleAssignments: assignRoles
     logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsWorkspaceId
-    deployments: concat([
-      {
-        name: visionDeploymentName
-        model: visionModel
-        version: visionModelVersion
-        sku: 'Standard'
-        capacity: visionCapacity
-      }
-    ], visionComparison ? mainRegionComparisonDeployments : [])
+    deployments: concat(
+      [
+        {
+          name: visionDeploymentName
+          model: visionModel
+          version: visionModelVersion
+          sku: 'Standard'
+          capacity: visionCapacity
+        }
+      ],
+      visionComparison ? mainRegionComparisonDeployments : []
+    )
   }
 }
 
@@ -735,7 +738,9 @@ output AZURE_VISION_MODEL_VERSION string = deployAiFoundry ? visionModelVersion 
 output AZURE_VISION_COMPARE_OPENAI_ENDPOINT string = deployAiFoundry ? aiFoundryCompare!.outputs.openAiEndpoint : ''
 output AZURE_VISION_GPT6_ASTRA_DEPLOYMENT string = deployVisionComparison ? mainRegionComparisonDeployments[0].name : ''
 output AZURE_VISION_GPT61_SOL_DEPLOYMENT string = deployVisionComparison ? mainRegionComparisonDeployments[1].name : ''
-output AZURE_VISION_GPT62_ASTRA_DEPLOYMENT string = deployVisionComparison ? secondRegionComparisonDeployments[0].name : ''
+output AZURE_VISION_GPT62_ASTRA_DEPLOYMENT string = deployVisionComparison
+  ? secondRegionComparisonDeployments[0].name
+  : ''
 output AZURE_VISION_GPT62_SOL_DEPLOYMENT string = deployAiFoundry ? defaultVisionDeployment.name : ''
 output AZURE_VIRTUAL_NETWORK_NAME string = deployNetwork ? network!.outputs.virtualNetworkName : ''
 output AZURE_KEY_VAULT_NAME string = deployKeyVault ? keyVault!.outputs.name : ''
