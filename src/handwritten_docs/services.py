@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from azure.ai.documentintelligence.aio import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
 from azure.core.exceptions import HttpResponseError, ServiceRequestError
-from openai import AsyncAzureOpenAI, RateLimitError
+from openai import AsyncAzureOpenAI, LengthFinishReasonError, RateLimitError
 from pydantic import Field
 
 from .models import Record
@@ -72,6 +72,7 @@ class RecognitionAuthorization(Record):
 
 
 CONTRADICTION_REASON = "vision answer contradicted itself: its empty flag and its text disagree"
+TRUNCATED_REASON = "vision answer was cut off at the output limit: no vision reading"
 
 
 class UnitResponse(Record):
@@ -99,6 +100,24 @@ class UnitReading(Record):
     alternatives: list[str]
     model: str
     usage: dict
+
+
+def truncated(completion: Any) -> UnitReading:
+    """An answer cut off at the output limit: no reading, sent to review (#42).
+
+    At temperature 0 the same unit runs to the limit on every rerun (a repeating answer), so
+    failing would stop every run there. Saved like any answer, so it is never sent again.
+    """
+    usage = getattr(completion, "usage", None)
+    return UnitReading(
+        empty=True,
+        text="",
+        kind="unknown",
+        uncertainty=[TRUNCATED_REASON],
+        alternatives=[],
+        model=getattr(completion, "model", ""),
+        usage=usage.model_dump() if usage else {},
+    )
 
 
 class Recognizer(Protocol):
@@ -236,6 +255,8 @@ class FoundryVision:
                     max_tokens=self.max_output_tokens,
                 )
                 break
+            except LengthFinishReasonError as error:
+                return truncated(error.completion)
             except RateLimitError as error:
                 # A 429 was not processed: resending cannot bill or answer twice.
                 if attempt == self.retries:
@@ -249,8 +270,10 @@ class FoundryVision:
                 )
                 await self.sleep(wait)
         choice = completion.choices[0]
+        if choice.finish_reason == "length" and not choice.message.refusal:
+            return truncated(completion)
         if choice.finish_reason != "stop" or choice.message.refusal:
-            raise ValueError("vision refused or truncated; do not cache as successful")
+            raise ValueError("vision refused or stopped early; do not cache as successful")
         parsed = choice.message.parsed
         if parsed is None or parsed.status != "complete":
             raise ValueError("vision returned no complete structured transcription")

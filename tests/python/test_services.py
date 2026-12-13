@@ -8,10 +8,11 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from azure.core.exceptions import ServiceRequestError
-from openai import RateLimitError
+from openai import LengthFinishReasonError, RateLimitError
 
 from handwritten_docs.services import (
     CONTRADICTION_REASON,
+    TRUNCATED_REASON,
     Authorization,
     DocumentIntelligence,
     FoundryVision,
@@ -160,12 +161,35 @@ def test_a_contradicting_answer_is_kept_by_its_text_and_sent_to_review(
     assert reading.uncertainty[:-1] == changes.get("uncertainty", [])
 
 
-@pytest.mark.parametrize("reason,refusal", [("length", None), ("stop", "refused")])
-def test_vision_refusal_and_truncation_are_errors(reason: str, refusal: str | None) -> None:
+@pytest.mark.parametrize("reason,refusal", [("stop", "refused"), ("content_filter", None)])
+def test_vision_refusal_and_filtering_are_errors(reason: str, refusal: str | None) -> None:
     message = SimpleNamespace(refusal=refusal, parsed=None)
     completion = SimpleNamespace(choices=[SimpleNamespace(finish_reason=reason, message=message)])
-    with pytest.raises(ValueError, match="refused or truncated"):
+    with pytest.raises(ValueError, match="refused or stopped early"):
         asyncio.run(vision(AsyncMock(return_value=completion)).read("L001", b"band"))
+
+
+def truncated_completion() -> SimpleNamespace:
+    message = SimpleNamespace(refusal=None, parsed=None)
+    return SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="length", message=message)],
+        model="synthetic-model",
+        usage=SimpleNamespace(model_dump=lambda: {"prompt_tokens": 7, "completion_tokens": 400}),
+    )
+
+
+@pytest.mark.parametrize("raised", [False, True])
+def test_a_truncated_answer_is_no_reading_and_goes_to_review(raised: bool) -> None:
+    # The same unit runs to the limit on every rerun at temperature 0: failing would stop it.
+    completion = truncated_completion()
+    parse = AsyncMock(
+        side_effect=LengthFinishReasonError(completion=completion) if raised else None,
+        return_value=completion,
+    )
+    reading = asyncio.run(vision(parse).read("L001", b"band"))
+    assert (reading.empty, reading.text, reading.uncertainty) == (True, "", [TRUNCATED_REASON])
+    assert (reading.model, reading.usage["completion_tokens"]) == ("synthetic-model", 400)
+    assert parse.call_count == 1
 
 
 def test_a_rate_limited_request_waits_as_asked_then_is_sent_again() -> None:

@@ -40,6 +40,7 @@ from handwritten_docs.recognize import (
 )
 from handwritten_docs.services import (
     CONTRADICTION_REASON,
+    TRUNCATED_REASON,
     Authorization,
     RecognitionAuthorization,
     UnitResponse,
@@ -290,6 +291,27 @@ def test_a_contradicting_answer_does_not_stop_the_run_and_goes_to_review(
     assert CONTRADICTION_REASON in line.reasons
     assert "vision saw no handwriting where Document Intelligence read text" in line.reasons
     assert fakes.parse.call_count == len(UNITS)
+
+
+def test_a_truncated_answer_does_not_stop_the_run_and_goes_to_review(
+    demo: tuple, tmp_path: Path
+) -> None:
+    source, fakes = demo
+
+    async def runaway(**kwargs: Any) -> SimpleNamespace:
+        unit = unit_of(SimpleNamespace(kwargs=kwargs))
+        if unit == "L003":  # runs to the output limit on every rerun (#42)
+            raise LengthFinishReasonError(completion=completion(unit, ""))
+        return completion(unit, fakes.readings[unit])
+
+    fakes.parse.side_effect = runaway
+    output = tmp_path / "recognized"
+    run(source, output, fakes)
+    run(source, output, fakes)  # a rerun reuses the saved answer: nothing is sent again
+    assert fakes.parse.call_count == len(UNITS)
+    analysis = analyze(source, output / "evidence.json", tmp_path / "run", "1", Settings())
+    line = {tuple(a.word_indexes): a for a in analysis.pages[0].annotations}[(2,)]
+    assert line.text == "42 mm" and TRUNCATED_REASON in line.reasons
 
 
 def test_an_empty_answer_on_missed_ink_keeps_the_ink_flag(demo: tuple, tmp_path: Path) -> None:
@@ -562,18 +584,12 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
 
 
-@pytest.mark.parametrize(
-    "make_error",
-    [
-        lambda fakes: LengthFinishReasonError(completion=fakes.completion),
-        lambda fakes: ContentFilterFinishReasonError(),
-    ],
-)
-def test_parse_helper_errors_are_known_outcomes_and_clean_exits(
-    demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_error: Any
+def test_a_content_filter_block_is_a_known_outcome_and_a_clean_exit(
+    demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A truncated answer is no failure: it is saved as no reading (#42, test above).
     source, fakes = demo
-    fakes.parse.side_effect = make_error(fakes)
+    fakes.parse.side_effect = ContentFilterFinishReasonError()
     values = [SERVICE.tenant_id, DI_ENDPOINT, OPENAI_ENDPOINT, SERVICE.vision_deployment]
     for name, value in zip(SERVICE_ENVIRONMENT.values(), values, strict=True):
         monkeypatch.setenv(name, value)
