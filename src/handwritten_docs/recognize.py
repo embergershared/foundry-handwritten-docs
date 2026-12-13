@@ -36,6 +36,7 @@ from pypdf.errors import PdfReadError
 
 from .config import ServiceSettings, Settings, load_service_settings, load_settings
 from .extraction import parse_di
+from .layout import PROFILE_VERSION, find_table_of_contents, hint, place
 from .models import Proposal, VisionResult
 from .pdf import geometry, open_pdf, render
 from .pipeline import protect_output
@@ -142,6 +143,7 @@ async def read_unit(
     key: str,
     folder: Path,
     pace: Callable[[], Awaitable[None]],
+    context: str | None = None,
 ) -> dict[str, Any]:
     """One unit: reuse its saved answer, else one paced request, saved before returning."""
     path = folder / f"{unit.id}.json"
@@ -159,7 +161,7 @@ async def read_unit(
     await pace()
     write_json(marker, {"key": key, "status": "submitting"})
     try:
-        reading = await adapter.read(unit.id, band)
+        reading = await adapter.read(unit.id, band, context)
     except KNOWN_OUTCOME:
         # An error status (a 429 after its retries included), truncation, a content filter,
         # a refusal or an invalid answer: the outcome is known.
@@ -228,6 +230,7 @@ async def recognize_page(
                 service.target_line_points,
                 service.vision_max_output_tokens,
                 ink_settings(settings),
+                service.page_profiles and PROFILE_VERSION,
             ]
         )
         result_path = work / f"page-{number}.json"
@@ -265,6 +268,18 @@ async def recognize_page(
         units = line_units(raw, words) + spot_units(image, geom, words, settings)
         if len(units) > service.max_units_per_page:
             raise ValueError("units exceed max_units_per_page; raise the limit to read this page")
+        toc = find_table_of_contents(raw, geom) if service.page_profiles else None
+        contexts = {
+            unit.id: hint(place(toc, words, unit.word_indexes, unit.box)) if toc else None
+            for unit in units
+        }
+        if toc:
+            LOGGER.info(
+                "Page %d is a table of contents; %d of %d units get a column context",
+                number,
+                sum(1 for c in contexts.values() if c),
+                len(units),
+            )
         adapter = FoundryVision(
             openai_client,
             grants.vision,
@@ -296,11 +311,19 @@ async def recognize_page(
             )
             band_png = png_bytes(band)
             band.close()
+            context = contexts[unit.id]
             unit_key = digest(
-                [key, unit.id, unit.box, unit.word_indexes, hashlib.sha256(band_png).hexdigest()]
+                [
+                    key,
+                    unit.id,
+                    unit.box,
+                    unit.word_indexes,
+                    hashlib.sha256(band_png).hexdigest(),
+                    context,
+                ]
             )
             answers.append(
-                (unit, await read_unit(adapter, unit, band_png, unit_key, folder, pace))
+                (unit, await read_unit(adapter, unit, band_png, unit_key, folder, pace, context))
             )
         readings = [(unit, UnitReading.model_validate(a["reading"])) for unit, a in answers]
         vision = VisionResult(
@@ -326,6 +349,7 @@ async def recognize_page(
                 "completion_tokens": sum(r.usage.get("completion_tokens", 0) for _, r in readings),
                 "units": len(units),
                 "reused_units": sum(1 for _, a in answers if a["reused"]),
+                "context_units": sum(1 for c in contexts.values() if c),
             },
         )
         result = {
@@ -397,6 +421,8 @@ async def recognize_pages(
                 "profile": service.recognition_profile,
                 "render_dpi": service.render_dpi,
                 "di_features": sorted(service.di_features),
+                "page_profiles": service.page_profiles,
+                "profile_version": PROFILE_VERSION if service.page_profiles else None,
             },
             "document_intelligence": {"api_version": settings.di_api_version, "model": DI_MODEL},
             "vision": {

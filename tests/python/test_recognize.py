@@ -31,6 +31,7 @@ from handwritten_docs.config import (
     load_service_settings,
 )
 from handwritten_docs.demo import generate
+from handwritten_docs.layout import PROFILE_VERSION
 from handwritten_docs.pipeline import analyze
 from handwritten_docs.recognize import (
     SDK_LOGGERS,
@@ -40,7 +41,13 @@ from handwritten_docs.recognize import (
     open_clients,
     recognize_pages,
 )
-from handwritten_docs.services import Authorization, RecognitionAuthorization, UnitResponse
+from handwritten_docs.services import (
+    CONTRADICTION_REASON,
+    TRUNCATED_REASON,
+    Authorization,
+    RecognitionAuthorization,
+    UnitResponse,
+)
 from handwritten_docs.storage import file_hash, read_json, write_json
 
 DI_ENDPOINT = "https://di.example.invalid/"
@@ -51,8 +58,9 @@ TARGETS = {
     "openai_endpoint": OPENAI_ENDPOINT,
     "vision_deployment": "synthetic-deployment",
 }
-# The default profile renders at the analysis dpi with no add-on.
-SERVICE = ServiceSettings(**TARGETS)
+# Most tests render at the analysis dpi with no add-on (profile 144dpi); the default profile
+# (300dpi-ocrhighres) is checked on its own.
+SERVICE = ServiceSettings(**TARGETS, recognition_profile="144dpi")
 HIGH_RESOLUTION = ServiceSettings(**TARGETS, recognition_profile="300dpi-ocrhighres")
 # The synthetic page: a printed heading, three handwritten DI lines and one drawing DI does
 # not read. Every DI line is a unit, whatever DI's handwriting label.
@@ -84,15 +92,11 @@ UNSUPPORTED = {
 }
 
 
-# A reading the adapter must refuse: EMPTY, yet with text.
-CONTRADICTORY = "contradictory"
-
-
 def completion(unit_id: str, text: str) -> SimpleNamespace:
     parsed = UnitResponse(
         unit_id=unit_id,
         status="complete",
-        empty=not text or text == CONTRADICTORY,
+        empty=not text,
         text=text,
         kind="text" if text else "unknown",
         uncertainty=[],
@@ -276,6 +280,44 @@ def test_readings_reach_review_and_empty_ones_never_erase(tmp_path: Path) -> Non
     assert sum(1 for a in analysis.pages[0].annotations if not a.word_indexes) == 1
 
 
+def test_a_contradicting_answer_does_not_stop_the_run_and_goes_to_review(
+    demo: tuple, tmp_path: Path
+) -> None:
+    source, fakes = demo
+    fakes.readings["L003"] = " "  # not EMPTY, yet no text: the same on every rerun (#42)
+    run(source, tmp_path / "recognized", fakes)
+    analysis = analyze(
+        source, tmp_path / "recognized" / "evidence.json", tmp_path / "run", "1", Settings()
+    )
+    line = {tuple(a.word_indexes): a for a in analysis.pages[0].annotations}[(2,)]
+    # Read as EMPTY: DI's text is kept, and both reasons send the item to the reviewer.
+    assert line.text == "42 mm"
+    assert CONTRADICTION_REASON in line.reasons
+    assert "vision saw no handwriting where Document Intelligence read text" in line.reasons
+    assert fakes.parse.call_count == len(UNITS)
+
+
+def test_a_truncated_answer_does_not_stop_the_run_and_goes_to_review(
+    demo: tuple, tmp_path: Path
+) -> None:
+    source, fakes = demo
+
+    async def runaway(**kwargs: Any) -> SimpleNamespace:
+        unit = unit_of(SimpleNamespace(kwargs=kwargs))
+        if unit == "L003":  # runs to the output limit on every rerun (#42)
+            raise LengthFinishReasonError(completion=completion(unit, ""))
+        return completion(unit, fakes.readings[unit])
+
+    fakes.parse.side_effect = runaway
+    output = tmp_path / "recognized"
+    run(source, output, fakes)
+    run(source, output, fakes)  # a rerun reuses the saved answer: nothing is sent again
+    assert fakes.parse.call_count == len(UNITS)
+    analysis = analyze(source, output / "evidence.json", tmp_path / "run", "1", Settings())
+    line = {tuple(a.word_indexes): a for a in analysis.pages[0].annotations}[(2,)]
+    assert line.text == "42 mm" and TRUNCATED_REASON in line.reasons
+
+
 def test_an_empty_answer_on_missed_ink_keeps_the_ink_flag(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     run(source, tmp_path / "recognized", fakes)
@@ -289,19 +331,39 @@ def test_an_empty_answer_on_missed_ink_keeps_the_ink_flag(demo: tuple, tmp_path:
     )
 
 
-def test_the_default_profile_is_144_dpi_without_add_ons(demo: tuple, tmp_path: Path) -> None:
+def test_the_default_profile_is_300_dpi_with_ocr_high_resolution(
+    demo: tuple, tmp_path: Path
+) -> None:
     source, fakes = demo
-    assert (SERVICE.recognition_profile, SERVICE.render_dpi, SERVICE.di_features) == (
-        "144dpi",
-        144,
-        (),
+    default = ServiceSettings(**TARGETS)
+    assert (default.recognition_profile, default.render_dpi, default.di_features) == (
+        "300dpi-ocrhighres",
+        300,
+        ("ocrHighResolution",),
     )
+    evidence = run(source, tmp_path / "recognized", fakes, service=default)
+    assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == ["ocrHighResolution"]
+    # Page-type profiles (#36) are on by default and recorded with their version.
+    assert evidence["provenance"]["recognition"] == {
+        "profile": "300dpi-ocrhighres",
+        "render_dpi": 300,
+        "di_features": ["ocrHighResolution"],
+        "page_profiles": True,
+        "profile_version": PROFILE_VERSION,
+    }
+
+
+def test_the_144_dpi_profile_renders_without_add_ons(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    assert (SERVICE.render_dpi, SERVICE.di_features) == (144, ())
     evidence = run(source, tmp_path / "recognized", fakes)
     assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == []
     assert evidence["provenance"]["recognition"] == {
         "profile": "144dpi",
         "render_dpi": 144,
         "di_features": [],
+        "page_profiles": True,
+        "profile_version": PROFILE_VERSION,
     }
 
 
@@ -315,6 +377,8 @@ def test_high_resolution_profile_reaches_the_services(demo: tuple, tmp_path: Pat
         "profile": "300dpi-ocrhighres",
         "render_dpi": 300,
         "di_features": ["ocrHighResolution"],
+        "page_profiles": True,
+        "profile_version": PROFILE_VERSION,
     }
     # The analysis raster keeps its own dpi; DI coordinates scale by page size, and the
     # missed-ink spot found at 300 dpi still matches the one found at 144.
@@ -415,12 +479,18 @@ def test_an_ambiguous_unit_stops_the_page_and_a_rerun_resumes_only_missing_units
 def test_known_vision_failure_allows_a_deliberate_rerun(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     output = tmp_path / "recognized"
-    fakes.readings["L002"] = CONTRADICTORY  # EMPTY with text is rejected
+
+    async def wrong_unit(**kwargs: Any) -> SimpleNamespace:
+        # An answer for another unit is rejected: a known outcome.
+        unit = unit_of(SimpleNamespace(kwargs=kwargs))
+        return completion("L999" if unit == "L002" else unit, fakes.readings[unit])
+
+    fakes.parse.side_effect = wrong_unit
     with pytest.raises(ValueError):
         run(source, output, fakes)
     assert not list((output / "recognition" / "page-1-units").glob("*-submission.json"))
     assert not (output / "recognition" / "page-1.json").exists()
-    fakes.readings["L002"] = READINGS["L002"]
+    fakes.parse.side_effect = fakes.answer
     run(source, output, fakes)
     assert fakes.parse.call_count == 2 + len(UNITS) - 1
 
@@ -519,18 +589,28 @@ def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPa
     loaded = load_service_settings()
     assert loaded.openai_endpoint == OPENAI_ENDPOINT
     assert (loaded.recognition_profile, loaded.render_dpi, loaded.di_features) == (
-        "144dpi",
-        144,
-        (),
+        "300dpi-ocrhighres",
+        300,
+        ("ocrHighResolution",),
     )
     variable = SERVICE_OPTIONS["recognition_profile"]
-    monkeypatch.setenv(variable, " 300dpi-ocrhighres ")
+    monkeypatch.setenv(variable, " 144dpi ")
     loaded = load_service_settings()
-    assert (loaded.render_dpi, loaded.di_features) == (300, ("ocrHighResolution",))
+    assert (loaded.render_dpi, loaded.di_features) == (144, ())
     monkeypatch.setenv(variable, "")
-    assert load_service_settings().recognition_profile == "144dpi"
+    assert load_service_settings().recognition_profile == "300dpi-ocrhighres"
     monkeypatch.setenv(variable, "600dpi")
-    with pytest.raises(ValueError, match="144dpi, 300dpi-ocrhighres"):
+    with pytest.raises(ValueError, match="300dpi-ocrhighres, 144dpi"):
+        load_service_settings()
+    monkeypatch.delenv(variable)
+    switch = SERVICE_OPTIONS["page_profiles"]
+    assert load_service_settings().page_profiles is True
+    monkeypatch.setenv(switch, " ON ")
+    assert load_service_settings().page_profiles is True
+    monkeypatch.setenv(switch, "off")
+    assert load_service_settings().page_profiles is False
+    monkeypatch.setenv(switch, "yes")
+    with pytest.raises(ValueError, match="on or off"):
         load_service_settings()
 
 
@@ -620,18 +700,12 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
 
 
-@pytest.mark.parametrize(
-    "make_error",
-    [
-        lambda fakes: LengthFinishReasonError(completion=fakes.completion),
-        lambda fakes: ContentFilterFinishReasonError(),
-    ],
-)
-def test_parse_helper_errors_are_known_outcomes_and_clean_exits(
-    demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_error: Any
+def test_a_content_filter_block_is_a_known_outcome_and_a_clean_exit(
+    demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A truncated answer is no failure: it is saved as no reading (#42, test above).
     source, fakes = demo
-    fakes.parse.side_effect = make_error(fakes)
+    fakes.parse.side_effect = ContentFilterFinishReasonError()
     set_targets(monkeypatch, SERVICE.vision_deployment)
     approval = tmp_path / "approval.json"
     write_json(approval, grants(source))
@@ -669,3 +743,85 @@ def test_open_clients_uses_the_v1_api_for_a_reasoning_model() -> None:
         return openai_client
 
     assert asyncio.run(build()).is_closed()
+
+
+def table_of_contents(fakes: Fakes) -> None:
+    """Make the fake DI page a synthetic table of contents: the first line becomes its title,
+    and a table puts L002 in the DESCRIPTION column and L003 in the PAGE column."""
+    poller = fakes.di.begin_analyze_document.return_value
+    raw = poller.result.return_value.as_dict()
+    lines = raw["pages"][0]["lines"]
+    lines[0]["content"] = "Table of contents"
+
+    def cell(row: int, column: int, line: dict | None, name: str = "") -> dict:
+        source = line or lines[1]
+        return {
+            "rowIndex": row,
+            "columnIndex": column,
+            "content": line["content"] if line else name,
+            "kind": "content" if line else "columnHeader",
+            "spans": line["spans"] if line else [],
+            "boundingRegions": [{"pageNumber": 1, "polygon": source["polygon"]}],
+        }
+
+    start = lines[1]["spans"][0]["offset"]
+    end = lines[2]["spans"][0]["offset"] + lines[2]["spans"][0]["length"]
+    raw["tables"] = [
+        {
+            "rowCount": 2,
+            "columnCount": 2,
+            "spans": [{"offset": start, "length": end - start}],
+            "cells": [
+                cell(0, 0, None, "DESCRIPTION"),
+                cell(0, 1, None, "PAGE"),
+                cell(1, 0, lines[1]),
+                cell(1, 1, lines[2]),
+            ],
+        }
+    ]
+    poller.result.return_value = SimpleNamespace(as_dict=lambda: copy.deepcopy(raw))
+
+
+def contexts(fakes: Fakes) -> dict[str, str]:
+    return {
+        unit_of(call): part["text"]
+        for call in fakes.parse.call_args_list
+        for part in call.kwargs["messages"][1]["content"][1:]
+        if part["type"] == "text"
+    }
+
+
+def test_page_profiles_tell_table_units_their_column(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    table_of_contents(fakes)
+    evidence = run(source, tmp_path / "on", fakes)
+    found = contexts(fakes)
+    assert set(found) == {"L002", "L003"}
+    assert "DESCRIPTION column" in found["L002"] and "PAGE column" in found["L003"]
+    assert evidence["provenance"]["recognition"]["page_profiles"] is True
+    assert evidence["pages"][0]["vision"]["usage"]["context_units"] == 2
+    analysis = analyze(source, tmp_path / "on" / "evidence.json", tmp_path / "a", "1", Settings())
+    assert analysis.pages[0].layout["page_type"] == "table_of_contents"
+
+
+def test_page_profiles_off_sends_no_context(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    table_of_contents(fakes)
+    service = ServiceSettings(**TARGETS, page_profiles=False)
+    evidence = run(source, tmp_path / "off", fakes, service=service)
+    assert contexts(fakes) == {}
+    assert evidence["provenance"]["recognition"]["page_profiles"] is False
+    assert evidence["pages"][0]["vision"]["usage"]["context_units"] == 0
+
+
+def test_switching_page_profiles_never_reuses_a_result(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    table_of_contents(fakes)
+    run(source, tmp_path / "run", fakes)
+    with pytest.raises(ValueError, match="another request"):
+        run(
+            source,
+            tmp_path / "run",
+            fakes,
+            service=ServiceSettings(**TARGETS, page_profiles=False),
+        )

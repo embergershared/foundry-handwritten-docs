@@ -233,14 +233,14 @@ its handwriting label, and each missed-ink spot) is read in its own request, and
 finished only when every unit has an answer (EMPTY counts). Never add a setting that turns
 it off, and never describe it as optional. DI text is never sent to the model. A reading is
 bound to DI words by `word_indexes`, never by box overlap; boxes come from code, not the
-model. An EMPTY or unreadable reading (`models.UNREADABLE`) never replaces DI's text, and a reading of words DI labels printed
+model. An EMPTY reading never replaces DI's text, and a reading of words DI labels printed
 is review-only. The per-unit loop is a documented
 exception to the grouped-requests rule (comment in `recognize.py`); keep requests paced and
 a 429 retry bounded, and never resend a unit whose outcome is unknown.
 Changing the prompt's meaning bumps `PROMPT_VERSION` and the
 `prompt_version` setting together. The recognition render dpi and DI add-ons come from a
-named profile in `RECOGNITION_PROFILES` (`config.py`, chosen with
-`HANDWRITTEN_DOCS_RECOGNITION_PROFILE`), are part of the page cache key and recorded in the
+named profile in `RECOGNITION_PROFILES` (`config.py`, the first entry is the default, now
+`300dpi-ocrhighres`; chosen with `HANDWRITTEN_DOCS_RECOGNITION_PROFILE`), are part of the page cache key and recorded in the
 evidence provenance; keep them apart from the analysis `Settings.dpi`, which drives export
 masks. Add a profile there rather than a new variable. The vision model is named the same
 way (`VISION_MODELS`, chosen with `HANDWRITTEN_DOCS_VISION_MODEL`): each entry names the azd
@@ -249,9 +249,19 @@ outputs holding its endpoint and deployment and how it is called (reasoning mode
 entry, GPT-6.2 Sol since #29 (measured); its deployment and second account deploy with
 Foundry, and a default deployment must expose its outputs (tests check). The other GPT-6
 models deploy only with `AZURE_VISION_COMPARISON=true`; all are US Data Zone Standard by the
-owner's decision of 2026-12-12; keep their pins identical in
-`infra/main.bicep`, `scripts/handwriting-settings.ps1` and `config.py` (tests check). Ink no DI word
-covers becomes a review item with no text (`ink.py`); it is never filled in.
+owner's decision of 2026-12-12; keep their pins identical in `infra/main.bicep`,
+`scripts/handwriting-settings.ps1` and `config.py` (tests check). Ink no DI word
+covers becomes a review item with no text (`ink.py`); it is never filled in. The
+repeated-word check (`repeats.py`) runs in code, once, after every selected page is analyzed:
+it only adds a reason and alternatives, never changes text, and only offers a spelling both
+readings agree on in another item. Never pass its result, or one reading, to a model request.
+Page-type profiles live in `layout.py` (offline, imported by both stages): a table of contents
+is a titled DI table with a PAGE column header, and readings are placed in its cells by word
+span (missed ink by the cell around its centre). A profile only adds review reasons and rows of
+annotation IDs; it never changes a reading. The request context it adds is a fixed wording,
+never DI text, behind `HANDWRITTEN_DOCS_PAGE_PROFILES` (on by default, on measured evidence), and is
+part of the unit key; with it off the request is unchanged. Changing a rule or the wording
+bumps `PROFILE_VERSION`.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as
 information, not as a constraint. Change recognition defaults only on measured evidence;
 the profiles' scores are in `docs/handwriting-poc.md` ("Recognition inputs measured").

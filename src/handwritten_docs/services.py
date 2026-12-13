@@ -12,10 +12,10 @@ from urllib.parse import urlparse
 from azure.ai.documentintelligence.aio import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
 from azure.core.exceptions import HttpResponseError, ServiceRequestError
-from openai import AsyncAzureOpenAI, AsyncOpenAI, RateLimitError
+from openai import AsyncAzureOpenAI, AsyncOpenAI, LengthFinishReasonError, RateLimitError
 from pydantic import Field
 
-from .models import UNREADABLE, Record
+from .models import Record
 from .storage import digest, read_json, write_json
 
 LOGGER = logging.getLogger(__name__)
@@ -71,6 +71,10 @@ class RecognitionAuthorization(Record):
     vision: Authorization
 
 
+CONTRADICTION_REASON = "vision answer contradicted itself: its empty flag and its text disagree"
+TRUNCATED_REASON = "vision answer was cut off at the output limit: no vision reading"
+
+
 class UnitResponse(Record):
     """Wire form of one unit's reading: strict structured outputs reject limits and defaults.
 
@@ -96,6 +100,24 @@ class UnitReading(Record):
     alternatives: list[str]
     model: str
     usage: dict
+
+
+def truncated(completion: Any) -> UnitReading:
+    """An answer cut off at the output limit: no reading, sent to review (#42).
+
+    At temperature 0 the same unit runs to the limit on every rerun (a repeating answer), so
+    failing would stop every run there. Saved like any answer, so it is never sent again.
+    """
+    usage = getattr(completion, "usage", None)
+    return UnitReading(
+        empty=True,
+        text="",
+        kind="unknown",
+        uncertainty=[TRUNCATED_REASON],
+        alternatives=[],
+        model=getattr(completion, "model", ""),
+        usage=usage.model_dump() if usage else {},
+    )
 
 
 class Recognizer(Protocol):
@@ -216,9 +238,15 @@ class FoundryVision:
         )
         self.retries, self.max_wait, self.sleep = rate_limit_retries, rate_limit_max_wait, sleep
 
-    async def read(self, unit_id: str, band: bytes) -> UnitReading:
-        content: list[dict] = [
-            {"type": "text", "text": f"unit_id: {unit_id}"},
+    async def read(self, unit_id: str, band: bytes, hint: str | None = None) -> UnitReading:
+        """One unit; `hint` is a page-type profile's context line (layout.py), else none.
+
+        Without a hint the request is the same as before profiles existed.
+        """
+        content: list[dict] = [{"type": "text", "text": f"unit_id: {unit_id}"}]
+        if hint:
+            content.append({"type": "text", "text": f"context: {hint}"})
+        content += [
             {
                 "type": "image_url",
                 "image_url": {
@@ -239,6 +267,8 @@ class FoundryVision:
                     **self.limits,
                 )
                 break
+            except LengthFinishReasonError as error:
+                return truncated(error.completion)
             except RateLimitError as error:
                 # A 429 was not processed: resending cannot bill or answer twice.
                 if attempt == self.retries:
@@ -252,23 +282,27 @@ class FoundryVision:
                 )
                 await self.sleep(wait)
         choice = completion.choices[0]
+        if choice.finish_reason == "length" and not choice.message.refusal:
+            return truncated(completion)
         if choice.finish_reason != "stop" or choice.message.refusal:
-            raise ValueError("vision refused or truncated; do not cache as successful")
+            raise ValueError("vision refused or stopped early; do not cache as successful")
         parsed = choice.message.parsed
         if parsed is None or parsed.status != "complete":
             raise ValueError("vision returned no complete structured transcription")
         if parsed.unit_id != unit_id:
             raise ValueError("vision answered for another unit")
-        if parsed.empty and parsed.text.strip():
-            raise ValueError("vision reading is inconsistent: empty with text")
-        # Not empty but no text: the model sees marks it cannot read. Recorded as a reading with
-        # no text and that reason, so nothing is filled in and what was there stays for review.
-        unreadable = not parsed.empty and not parsed.text.strip()
+        uncertainty = list(parsed.uncertainty)
+        written = bool(parsed.text.strip())
+        if parsed.empty == written:
+            # Empty with text, or not empty with no text. At temperature 0 a rerun gives the
+            # same answer, so failing would stop every run at this unit (#42). The text
+            # decides, and the reason keeps the item in review.
+            uncertainty.append(CONTRADICTION_REASON)
         return UnitReading(
-            empty=parsed.empty or unreadable,
-            text="" if unreadable else parsed.text,
+            empty=not written,
+            text=parsed.text if written else "",
             kind=parsed.kind,
-            uncertainty=[*parsed.uncertainty, UNREADABLE] if unreadable else parsed.uncertainty,
+            uncertainty=uncertainty,
             alternatives=parsed.alternatives,
             model=completion.model,
             usage=completion.usage.model_dump() if completion.usage else {},

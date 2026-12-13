@@ -439,6 +439,27 @@ after deployment. A successful preview is not a deployment or recognition-qualit
   - Scores are in
     [handwriting-poc.md](../docs/handwriting-poc.md#vision-pass-measured). No firewall, role,
     logging or capacity change.
+- 2026-12-12: table-of-contents profile (#36), the same page, approved by the owner: each
+  profile with page profiles off, then on (four runs in a row). GSA and VPN off, egress IPv4
+  matched, a read-only model listing answered before the runs.
+  - All four completed: 82 vision requests per page, 171 to 178 s, 85,936 to 103,926 prompt
+    and 2,903 to 3,005 completion tokens per page, paced to 30 requests a minute with no 429.
+    `analyze` completed on each. Four DI pages (two with the add-on); not checked against
+    billing.
+  - Scores are in
+    [handwriting-poc.md](../docs/handwriting-poc.md#page-type-profiles-measured). No firewall,
+    role, logging or capacity change.
+- 2026-12-12/13: table-of-contents profile wording `toc-v2` (#36), the same page, approved by
+  the owner: the two runs with page profiles on, again. Same checks before each start.
+  - The 144 dpi run met 429s from another approved run on the same deployment (about 60
+    requests a minute together against 50) and stopped after its 4 retries with 27 of 82
+    answers saved; it was resumed once the other run had stopped, sending only the other 55.
+    Both completed: 89,614 and 103,674 prompt tokens per page, 111 s (resumed part) and 171 s.
+    Two DI pages (one with the add-on): the resumed run reused its saved DI result; not
+    checked against billing.
+  - Scores are in
+    [handwriting-poc.md](../docs/handwriting-poc.md#page-type-profiles-measured). No firewall,
+    role, logging or capacity change.
 - 2026-12-12: vision model comparison (#29), approved by the owner. `azd provision` with
   `AZURE_VISION_COMPARISON=true` added GPT-6 Astra and GPT-6.1 Sol to the main account and a
   second Foundry account in East US with GPT-6.2 Astra and Sol, all US Data Zone Standard, 200
@@ -451,6 +472,6 @@ after deployment. A successful preview is not a deployment or recognition-qualit
     after resuming their missing units, GPT-6.1 Sol stayed incomplete. Four DI pages with the
     add-on; 60,854 to 68,232 prompt tokens per completed page. Scores are in
     [handwriting-poc.md](../docs/handwriting-poc.md#vision-models-compared).
-  - One approved run of GPT-6.2 Sol on `144dpi`, completed after two resumes (the second
-    one once unreadable answers were accepted); 46,576 prompt tokens, one DI page.
+  - One approved run of GPT-6.2 Sol on `144dpi`, completed after two resumes; 46,576 prompt
+    tokens, one DI page.
 

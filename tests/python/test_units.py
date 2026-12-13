@@ -6,7 +6,7 @@ from PIL import Image
 
 from handwritten_docs.config import Settings
 from handwritten_docs.extraction import reconcile
-from handwritten_docs.models import UNREADABLE, Box, Geometry, Proposal, VisionResult, Word
+from handwritten_docs.models import Box, Geometry, Proposal, VisionResult, Word
 from handwritten_docs.units import Unit, band_image, line_units
 
 GEOM = Geometry(page=1, media=(0, 0, 200, 100), crop=(0, 0, 200, 100), rotation=0,
@@ -100,14 +100,6 @@ def test_a_reading_of_printed_labelled_words_stays_review_only() -> None:
     first = annotations[0]
     assert first.word_indexes == [0, 1, 2] and first.grounded is False
     assert "Document Intelligence labels this text printed" in first.reasons
-
-
-def test_an_unreadable_reading_keeps_di_text_with_its_own_reason() -> None:
-    unreadable = Proposal(id="L001", box=Box(x0=45, y0=9, x1=95, y1=22), text="", kind="unknown",
-                          uncertainty=[UNREADABLE], word_indexes=[1, 2], empty=True)  # fmt: skip
-    first = reconcile(WORDS, result(unreadable), GEOM, Settings())[0]
-    assert first.text == "Ann Lee" and UNREADABLE in first.reasons
-    assert "vision saw no handwriting where Document Intelligence read text" not in first.reasons
 
 
 def test_an_empty_reading_has_no_text_and_text_is_never_empty() -> None:

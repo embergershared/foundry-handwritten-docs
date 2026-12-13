@@ -115,6 +115,8 @@ class PageAnalysis(Record):
     ocr_complete: StrictBool = False
     tables: list[dict] = Field(default_factory=list)
     formulas: list[dict] = Field(default_factory=list)
+    # Page-type profile result (layout.py): the page type and its rows of annotation IDs.
+    layout: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def valid_regions(self) -> "PageAnalysis":
@@ -186,11 +188,6 @@ class Review(Record):
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate review decisions")
         return self
-
-
-# The reason a vision reading carries when the model sees marks it cannot read: such a reading
-# has no text, fills nothing in and keeps what was there (DI's text, or the missed-ink flag).
-UNREADABLE = "vision saw marks it could not read"
 
 
 class Proposal(Record):
