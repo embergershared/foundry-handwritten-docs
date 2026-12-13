@@ -56,6 +56,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `144dpi` (#43).
 
 ### Fixed
+- Live recognition: a vision answer that contradicts itself (marked empty with text, or not
+  empty with none) or is cut off at the output limit no longer stops the run, where every rerun
+  stopped at the same unit; it is saved, read by its text or as no reading, and its item goes to
+  review with the reason (#42).
 - Docs: the measured-page scores are re-measured against the corrected reference transcription
   (six rows still held the 144 dpi Document Intelligence misreadings). Document Intelligence reads
   59 to 60 of 79 rows exactly (was 63 to 65), the vision pass 55 to 59 (was 53 to 57), and

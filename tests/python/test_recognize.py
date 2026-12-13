@@ -39,7 +39,13 @@ from handwritten_docs.recognize import (
     open_clients,
     recognize_pages,
 )
-from handwritten_docs.services import Authorization, RecognitionAuthorization, UnitResponse
+from handwritten_docs.services import (
+    CONTRADICTION_REASON,
+    TRUNCATED_REASON,
+    Authorization,
+    RecognitionAuthorization,
+    UnitResponse,
+)
 from handwritten_docs.storage import file_hash, read_json, write_json
 
 DI_ENDPOINT = "https://di.example.invalid/"
@@ -272,6 +278,44 @@ def test_readings_reach_review_and_empty_ones_never_erase(tmp_path: Path) -> Non
     assert sum(1 for a in analysis.pages[0].annotations if not a.word_indexes) == 1
 
 
+def test_a_contradicting_answer_does_not_stop_the_run_and_goes_to_review(
+    demo: tuple, tmp_path: Path
+) -> None:
+    source, fakes = demo
+    fakes.readings["L003"] = " "  # not EMPTY, yet no text: the same on every rerun (#42)
+    run(source, tmp_path / "recognized", fakes)
+    analysis = analyze(
+        source, tmp_path / "recognized" / "evidence.json", tmp_path / "run", "1", Settings()
+    )
+    line = {tuple(a.word_indexes): a for a in analysis.pages[0].annotations}[(2,)]
+    # Read as EMPTY: DI's text is kept, and both reasons send the item to the reviewer.
+    assert line.text == "42 mm"
+    assert CONTRADICTION_REASON in line.reasons
+    assert "vision saw no handwriting where Document Intelligence read text" in line.reasons
+    assert fakes.parse.call_count == len(UNITS)
+
+
+def test_a_truncated_answer_does_not_stop_the_run_and_goes_to_review(
+    demo: tuple, tmp_path: Path
+) -> None:
+    source, fakes = demo
+
+    async def runaway(**kwargs: Any) -> SimpleNamespace:
+        unit = unit_of(SimpleNamespace(kwargs=kwargs))
+        if unit == "L003":  # runs to the output limit on every rerun (#42)
+            raise LengthFinishReasonError(completion=completion(unit, ""))
+        return completion(unit, fakes.readings[unit])
+
+    fakes.parse.side_effect = runaway
+    output = tmp_path / "recognized"
+    run(source, output, fakes)
+    run(source, output, fakes)  # a rerun reuses the saved answer: nothing is sent again
+    assert fakes.parse.call_count == len(UNITS)
+    analysis = analyze(source, output / "evidence.json", tmp_path / "run", "1", Settings())
+    line = {tuple(a.word_indexes): a for a in analysis.pages[0].annotations}[(2,)]
+    assert line.text == "42 mm" and TRUNCATED_REASON in line.reasons
+
+
 def test_an_empty_answer_on_missed_ink_keeps_the_ink_flag(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     run(source, tmp_path / "recognized", fakes)
@@ -417,12 +461,18 @@ def test_an_ambiguous_unit_stops_the_page_and_a_rerun_resumes_only_missing_units
 def test_known_vision_failure_allows_a_deliberate_rerun(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     output = tmp_path / "recognized"
-    fakes.readings["L002"] = " "  # an answer with neither text nor EMPTY is rejected
+
+    async def wrong_unit(**kwargs: Any) -> SimpleNamespace:
+        # An answer for another unit is rejected: a known outcome.
+        unit = unit_of(SimpleNamespace(kwargs=kwargs))
+        return completion("L999" if unit == "L002" else unit, fakes.readings[unit])
+
+    fakes.parse.side_effect = wrong_unit
     with pytest.raises(ValueError):
         run(source, output, fakes)
     assert not list((output / "recognition" / "page-1-units").glob("*-submission.json"))
     assert not (output / "recognition" / "page-1.json").exists()
-    fakes.readings["L002"] = READINGS["L002"]
+    fakes.parse.side_effect = fakes.answer
     run(source, output, fakes)
     assert fakes.parse.call_count == 2 + len(UNITS) - 1
 
@@ -565,18 +615,12 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
 
 
-@pytest.mark.parametrize(
-    "make_error",
-    [
-        lambda fakes: LengthFinishReasonError(completion=fakes.completion),
-        lambda fakes: ContentFilterFinishReasonError(),
-    ],
-)
-def test_parse_helper_errors_are_known_outcomes_and_clean_exits(
-    demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_error: Any
+def test_a_content_filter_block_is_a_known_outcome_and_a_clean_exit(
+    demo: tuple, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A truncated answer is no failure: it is saved as no reading (#42, test above).
     source, fakes = demo
-    fakes.parse.side_effect = make_error(fakes)
+    fakes.parse.side_effect = ContentFilterFinishReasonError()
     values = [SERVICE.tenant_id, DI_ENDPOINT, OPENAI_ENDPOINT, SERVICE.vision_deployment]
     for name, value in zip(SERVICE_ENVIRONMENT.values(), values, strict=True):
         monkeypatch.setenv(name, value)
