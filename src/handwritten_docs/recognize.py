@@ -12,7 +12,7 @@ import io
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -35,7 +35,7 @@ from pypdf.errors import PdfReadError
 
 from .config import ServiceSettings, Settings, load_service_settings, load_settings
 from .extraction import parse_di
-from .models import Box, Geometry, VisionResult, Word
+from .models import Proposal, VisionResult
 from .pdf import geometry, open_pdf, render
 from .pipeline import protect_output
 from .services import (
@@ -44,8 +44,10 @@ from .services import (
     DocumentIntelligence,
     FoundryVision,
     RecognitionAuthorization,
+    UnitReading,
 )
 from .storage import digest, file_hash, read_json, select_pages, write_json
+from .units import Unit, band_image, line_units, spot_units
 
 LOGGER = logging.getLogger(__name__)
 DI_MODEL = "prebuilt-layout"
@@ -98,85 +100,66 @@ def png_bytes(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def crop_regions(words: list[Word], geom: Geometry, margin: float, limit: int) -> list[Box]:
-    """Merge handwritten DI words, padded with context, into deterministic display-space crops."""
-    regions: list[Box] = []
-    for word in sorted((w for w in words if w.handwritten), key=lambda w: (w.box.y0, w.box.x0)):
-        box = Box(
-            x0=max(0.0, word.box.x0 - margin),
-            y0=max(0.0, word.box.y0 - margin),
-            x1=min(geom.width, word.box.x1 + margin),
-            y1=min(geom.height, word.box.y1 + margin),
-        )
-        merged = True
-        while merged:
-            merged = False
-            for region in regions:
-                if region.overlaps(box):
-                    regions.remove(region)
-                    box = Box(
-                        x0=min(box.x0, region.x0),
-                        y0=min(box.y0, region.y0),
-                        x1=max(box.x1, region.x1),
-                        y1=max(box.y1, region.y1),
-                    )
-                    merged = True
-                    break
-        regions.append(box)
-    if len(regions) > limit:
-        raise ValueError(
-            "handwriting regions exceed max_crops_per_page; select fewer pages or raise the limit"
-        )
-    return sorted(regions, key=lambda b: (b.y0, b.x0))
+class Pacer:
+    """Spreads requests evenly: Azure checks requests per minute over 1 or 10 second windows."""
+
+    def __init__(
+        self,
+        per_minute: int,
+        sleep: Callable[[float], Awaitable[None]],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.interval, self.sleep, self.clock = 60 / per_minute, sleep, clock
+        self.next: float | None = None
+
+    async def __call__(self) -> None:
+        now = self.clock()
+        if self.next is not None and now < self.next:
+            await self.sleep(self.next - now)
+            now = self.next
+        self.next = now + self.interval
 
 
-def image_scale(geom: Geometry, size: tuple[int, int]) -> tuple[float, float]:
-    """Overview pixels per display point; the rendered page is display-oriented."""
-    return size[0] / geom.width, size[1] / geom.height
+def ink_settings(settings: Settings) -> dict[str, Any]:
+    """The analysis settings that decide which missed-ink spots become units."""
+    return {k: v for k, v in settings.model_dump().items() if k.startswith("ink")}
 
 
-def to_pixels(box: Box, scale: tuple[float, float]) -> dict[str, float]:
-    sx, sy = scale
-    return {
-        "x0": round(box.x0 * sx, 1),
-        "y0": round(box.y0 * sy, 1),
-        "x1": round(box.x1 * sx, 1),
-        "y1": round(box.y1 * sy, 1),
-    }
-
-
-def to_display(box: Box, scale: tuple[float, float]) -> Box:
-    sx, sy = scale
-    return Box(x0=box.x0 / sx, y0=box.y0 / sy, x1=box.x1 / sx, y1=box.y1 / sy)
-
-
-def in_display_points(vision: VisionResult, scale: tuple[float, float]) -> VisionResult:
-    """The model answers in overview pixels (it ignores points); evidence uses display points.
-
-    Boxes are only rescaled, never clamped: one outside the page still fails in `analyze`.
-    """
-    return vision.model_copy(
-        update={
-            "proposals": [
-                p.model_copy(update={"box": to_display(p.box, scale)}) for p in vision.proposals
-            ],
-            "protected": [to_display(box, scale) for box in vision.protected],
-        }
-    )
-
-
-def vision_context(
-    geom: Geometry, size: tuple[int, int], regions: list[Box], words: list[Word]
+async def read_unit(
+    adapter: FoundryVision,
+    unit: Unit,
+    band: bytes,
+    key: str,
+    folder: Path,
+    pace: Callable[[], Awaitable[None]],
 ) -> dict[str, Any]:
-    """Geometry only: DI text is withheld so the two transcriptions stay independent."""
-    scale = image_scale(geom, size)
-    return {
-        "coordinates": "page overview image pixels, top-left origin",
-        "image_width": size[0],
-        "image_height": size[1],
-        "crops": [to_pixels(region, scale) for region in regions],
-        "handwriting_word_boxes": [to_pixels(w.box, scale) for w in words if w.handwritten],
-    }
+    """One unit: reuse its saved answer, else one paced request, saved before returning."""
+    path = folder / f"{unit.id}.json"
+    if path.exists():
+        saved = read_json(path, 1_000_000)
+        if saved.get("key") != key:
+            raise ValueError("unit result belongs to another request; use a new output directory")
+        return saved | {"reused": True}
+    marker = folder / f"{unit.id}-submission.json"
+    if marker.exists():
+        raise ValueError(
+            "vision outcome unknown for a unit; check service usage, then delete its "
+            "submission marker deliberately before retrying"
+        )
+    await pace()
+    write_json(marker, {"key": key, "status": "submitting"})
+    try:
+        reading = await adapter.read(unit.id, band)
+    except KNOWN_OUTCOME:
+        # An error status (a 429 after its retries included), truncation, a content filter,
+        # a refusal or an invalid answer: the outcome is known.
+        marker.unlink()
+        raise
+    # Any other failure (connection loss, timeout, cancellation) keeps the marker.
+    saved = {"key": key, "reading": reading.model_dump(mode="json")}
+    write_json(path, saved)
+    marker.unlink()
+    return saved | {"reused": False}
 
 
 def authorize(
@@ -201,8 +184,13 @@ async def recognize_page(
     grants: RecognitionAuthorization,
     clients: Clients,
     work: Path,
+    pace: Callable[[], Awaitable[None]],
+    sleep: Callable[[float], Awaitable[None]],
 ) -> dict[str, Any]:
-    """One page: reuse a completed result, else DI layout then vision, saved before returning."""
+    """One page: reuse a completed result, else DI layout, then a vision reading of every unit.
+
+    The page is saved as complete only once every unit has an answer (EMPTY counts).
+    """
     geom = geometry(reader, number)
     # The recognition image may be finer than the analysis raster; DI and vision coordinates
     # are scaled by page size, so the analysis stage is unaffected.
@@ -222,8 +210,12 @@ async def recognize_page(
                 PROMPT_VERSION,
                 service.vision_deployment,
                 service.openai_api_version,
-                service.max_crops_per_page,
-                service.crop_margin_points,
+                service.max_units_per_page,
+                service.band_margin_points,
+                service.target_padding_points,
+                service.target_line_points,
+                service.vision_max_output_tokens,
+                ink_settings(settings),
             ]
         )
         result_path = work / f"page-{number}.json"
@@ -235,51 +227,94 @@ async def recognize_page(
                 )
             LOGGER.info("Page %d reused from a completed recognition; no service call", number)
             return saved | {"reused": True}
-        marker = work / f"page-{number}-vision-submission.json"
-        if marker.exists():
-            raise ValueError(
-                "vision outcome unknown for this page; check service usage, then delete the "
-                "submission marker deliberately before retrying"
-            )
         di_client, openai_client = clients
         started = time.monotonic()
-        raw = await DocumentIntelligence(
-            di_client,
-            grants.document_intelligence,
-            service.di_endpoint,
-            source_sha256,
-            number,
-            service.di_features,
-        ).recognize(page_png, work / f"page-{number}-di-operation.json")
+        # DI's result is saved on its own, so a rerun after a failed unit goes straight back to
+        # the units still missing.
+        di_path = work / f"page-{number}-di.json"
+        if di_path.exists():
+            saved_di = read_json(di_path, settings.max_json_bytes)
+            if saved_di.get("key") != key:
+                raise ValueError(
+                    "recognition result belongs to another request; use a new output directory"
+                )
+            raw = saved_di["di"]
+        else:
+            raw = await DocumentIntelligence(
+                di_client,
+                grants.document_intelligence,
+                service.di_endpoint,
+                source_sha256,
+                number,
+                service.di_features,
+            ).recognize(page_png, work / f"page-{number}-di-operation.json")
+            write_json(di_path, {"key": key, "di": raw})
         words = parse_di(raw, geom)
-        regions = crop_regions(words, geom, service.crop_margin_points, service.max_crops_per_page)
-        scale = image_scale(geom, image.size)
-        crops = []
-        for index, region in enumerate(regions, start=1):
-            box = to_pixels(region, scale)
-            label = f"crop {index} of {len(regions)}: overview pixel box " + ",".join(
-                f"{box[k]:.1f}" for k in ("x0", "y0", "x1", "y1")
-            )
-            crops.append((label, png_bytes(image.crop(geom.pixels(region, image.size)))))
-        vision_adapter = FoundryVision(
+        units = line_units(raw, words) + spot_units(image, geom, words, settings)
+        if len(units) > service.max_units_per_page:
+            raise ValueError("units exceed max_units_per_page; raise the limit to read this page")
+        adapter = FoundryVision(
             openai_client,
             grants.vision,
             service.openai_endpoint,
             source_sha256,
             number,
             service.vision_deployment,
+            service.vision_max_output_tokens,
+            service.vision_rate_limit_retries,
+            service.vision_rate_limit_max_wait_seconds,
+            sleep,
         )
-        write_json(marker, {"key": key, "status": "submitting"})
-        try:
-            vision = await vision_adapter.recognize(
-                page_png, crops, vision_context(geom, image.size, regions, words)
+        folder = work / f"page-{number}-units"
+        answers = []
+        # One request per unit, deliberately (grouped-requests exception): the single request
+        # carrying every crop answered for a sample and skipped most of a dense page (#25), and
+        # a unit's answer must be tied to it by ID. Chat completions take one conversation per
+        # request; the grouped form, the Batch API, needs a Global Batch deployment and answers
+        # within 24 hours (https://learn.microsoft.com/azure/ai-foundry/openai/how-to/batch).
+        for unit in units:
+            band = band_image(
+                image,
+                geom,
+                unit,
+                service.band_margin_points,
+                service.target_padding_points,
+                service.target_line_points,
             )
-        except KNOWN_OUTCOME:
-            # An error status, truncation, a content filter, a refusal or an invalid result.
-            marker.unlink()
-            raise
-        vision = in_display_points(vision, scale)
-        # Any other failure (connection loss, timeout, cancellation) keeps the marker.
+            band_png = png_bytes(band)
+            band.close()
+            unit_key = digest(
+                [key, unit.id, unit.box, unit.word_indexes, hashlib.sha256(band_png).hexdigest()]
+            )
+            answers.append(
+                (unit, await read_unit(adapter, unit, band_png, unit_key, folder, pace))
+            )
+        readings = [(unit, UnitReading.model_validate(a["reading"])) for unit, a in answers]
+        vision = VisionResult(
+            status="complete",
+            proposals=[
+                Proposal(
+                    id=unit.id,
+                    box=unit.box,
+                    text=reading.text,
+                    kind=reading.kind,
+                    uncertainty=reading.uncertainty,
+                    alternatives=reading.alternatives,
+                    word_indexes=unit.word_indexes,
+                    empty=reading.empty,
+                )
+                for unit, reading in readings
+            ],
+            protected=[],
+            model=",".join(sorted({reading.model for _, reading in readings})) or "none",
+            prompt_version=PROMPT_VERSION,
+            usage={
+                "prompt_tokens": sum(r.usage.get("prompt_tokens", 0) for _, r in readings),
+                "completion_tokens": sum(r.usage.get("completion_tokens", 0) for _, r in readings),
+                "units": len(units),
+                "reused_units": sum(1 for _, a in answers if a["reused"]),
+            },
+        )
         result = {
             "key": key,
             "seconds": round(time.monotonic() - started, 3),
@@ -287,8 +322,9 @@ async def recognize_page(
             "vision": vision.model_dump(mode="json"),
         }
         write_json(result_path, result)
-        marker.unlink()
-        LOGGER.info("Page %d recognized in %.1f s", number, result["seconds"])
+        LOGGER.info(
+            "Page %d recognized in %.1f s (%d units)", number, result["seconds"], len(units)
+        )
         return result | {"reused": False}
     finally:
         image.close()
@@ -302,6 +338,7 @@ async def recognize_pages(
     service: ServiceSettings,
     grants: RecognitionAuthorization,
     client_factory: ClientFactory = open_clients,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> dict[str, Any]:
     """Authorize everything first, then recognize pages one at a time and write evidence."""
     protect_output(source, output)
@@ -313,10 +350,21 @@ async def recognize_pages(
     authorize(grants, service, source_sha256, selected)
     work = output / "recognition"
     results: dict[int, dict[str, Any]] = {}
+    pace = Pacer(service.vision_requests_per_minute, sleep)
     async with client_factory(service, settings) as clients:
         for number in selected:
             results[number] = await recognize_page(
-                source, reader, number, source_sha256, settings, service, grants, clients, work
+                source,
+                reader,
+                number,
+                source_sha256,
+                settings,
+                service,
+                grants,
+                clients,
+                work,
+                pace,
+                sleep,
             )
     usages = [results[n]["vision"]["usage"] for n in selected]
     evidence = {
@@ -344,9 +392,12 @@ async def recognize_pages(
                 "prompt_version": PROMPT_VERSION,
                 "models": sorted({results[n]["vision"]["model"] for n in selected}),
             },
-            "crops": {
-                "max_per_page": service.max_crops_per_page,
-                "margin_points": service.crop_margin_points,
+            "units": {
+                "max_per_page": service.max_units_per_page,
+                "band_margin_points": service.band_margin_points,
+                "target_padding_points": service.target_padding_points,
+                "requests_per_minute": service.vision_requests_per_minute,
+                "max_output_tokens": service.vision_max_output_tokens,
             },
             "usage": {
                 "pages": len(selected),
@@ -371,7 +422,11 @@ async def recognize_pages(
     return evidence
 
 
-def main(argv: list[str] | None = None, client_factory: ClientFactory = open_clients) -> int:
+def main(
+    argv: list[str] | None = None,
+    client_factory: ClientFactory = open_clients,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--output", type=Path, required=True)
@@ -399,7 +454,14 @@ def main(argv: list[str] | None = None, client_factory: ClientFactory = open_cli
         )
         evidence = asyncio.run(
             recognize_pages(
-                args.source, args.pages, args.output, settings, service, grants, client_factory
+                args.source,
+                args.pages,
+                args.output,
+                settings,
+                service,
+                grants,
+                client_factory,
+                sleep,
             )
         )
         LOGGER.info("Recognition wrote evidence for %d page(s)", len(evidence["pages"]))

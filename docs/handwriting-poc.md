@@ -53,7 +53,7 @@ the area contains no unmarked protected content. `rejected` preserves the region
 recognized by Document Intelligence" and **no text**: a pointer telling the reviewer that
 something is written there (a table cell DI left empty, a letter merged away). It is
 detected locally on the page image, never filled in, and stays pending until a person
-reads it. Ink inside a vision proposal or a protected box is already a review item and is
+reads it. Ink centred in a vision reading or a protected box is already a review item and is
 not flagged again; specks, rules and borders are ignored by size. The size limits are
 `ink_spot_*` settings, in display points, so they hold at any render dpi.
 
@@ -144,15 +144,20 @@ and `pages`. Each page entry has:
 |---|---|
 | `source_page` | Original physical PDF page, not printed label |
 | `di` | Raw GA `2024-11-30` `prebuilt-layout` result for one rendered page, pageNumber 1, explicit `stringIndexType: unicodeCodePoint` |
-| `vision` | `VisionResult` schema: complete/refused/truncated status, literal proposals, alternatives, uncertainty, proposed boxes and protected regions |
+| `vision` | `VisionResult` schema: complete/refused/truncated status, one literal reading per unit (text, `empty`, kind, alternatives, uncertainty), its box and the DI `word_indexes` it covers, and protected regions |
 | `local_review` | Identified local reviewer, JSON boolean `protection_complete` and `ocr_complete`, plus protected display-point boxes |
 
-Vision boxes and all review geometry use displayed CropBox points, top-left origin.
+Vision boxes and all review geometry use displayed CropBox points, top-left origin. A
+reading is bound to DI words by `word_indexes`, never by box overlap: on a dense page a
+line's box overlaps the words of the lines next to it. Indexes must be in range, handwritten
+and claimed by one reading only, or `analyze` fails. An `empty` reading over DI words keeps
+DI's text and adds a review reason, so approving it can never erase the line; an `empty`
+reading over ink DI did not read adds nothing, and the missed-ink item stays.
 DI pixels/inches are scaled against that exact rendered page, with aspect/orientation
 validation. Code-point spans are checked against word content, including non-BMP text;
 partial handwriting spans do not provide full-word strong style evidence.
 Table row/column/cell context and literal formula records are retained separately.
-Unmatched vision discoveries and DI-only handwriting are review-only. Refusals,
+Readings of ink DI did not read, and DI-only handwriting, are review-only. Refusals,
 truncation, invalid enums/spans/geometry and unknown schema fields fail explicitly.
 
 The import envelope preserves raw responses through the evidence digest; retain the
@@ -166,8 +171,8 @@ Corrupt checkpoints fail rather than being silently reused.
 ## Azure gate and adapters
 
 No Azure provisioning or sample uploads are needed to run the synthetic pipeline.
-`services.py` supplies injectable async adapters for one-page DI layout and Foundry
-vision overview plus contextual high-detail crops. DI requests use code-point offsets
+`services.py` supplies injectable async adapters for one-page DI layout and a Foundry
+vision reading of one unit (a DI line or a missed-ink spot) per request. DI requests use code-point offsets
 and optionally `formulas`/`ocrHighResolution`. Vision uses strict structured output,
 literal-only prompts and explicit refusal/truncation rejection.
 
@@ -178,8 +183,9 @@ through the separate stage below.
 ### Live recognition (opt-in)
 
 `handwritten_docs.recognize` renders each selected page, runs DI `prebuilt-layout` on it,
-then sends the page overview and context crops around DI's handwritten words to the
-vision deployment. It writes `evidence.json` for `analyze`. Each page's `local_review` is
+then has the vision deployment read **every unit** of the page (each DI line and each missed-ink spot). The vision pass
+is a required step, not an option: no setting turns it off, and a page is finished only
+when every unit has an answer. It writes `evidence.json` for `analyze`. Each page's `local_review` is
 written **unattested** (no reviewer, both flags `false`, no protected boxes): only a person
 who inspected the page may attest it, by editing that block before `analyze`.
 
@@ -255,21 +261,48 @@ Remove-Item Env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE
 
 Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and OpenAI API
 `2024-10-21` with `max_retries=0`. The stage opens and closes them itself. The vision model
-answers in a strict structured-output schema that holds only what it can know; the model
-name, token usage and prompt version are added in code. The model gives its boxes in pixels
-of the page overview image it sees (the context gives the image's width and height): asked
-for display points, GPT-4.1 answered in pixels anyway. The stage converts them to display
-points before writing the evidence, and never clamps them, so a box outside the page still
-fails in `analyze`. `max_crops_per_page` (default 40)
-and `crop_margin_points` (default 12) bound the crops; more handwriting regions than the
-limit stop the page before the paid vision call. DI's text is not sent to the model, so
-the two transcriptions stay independent.
+answers in a strict structured-output schema that holds only what it can know; the box,
+word indexes, model name, token usage and prompt version are added in code.
+
+The vision pass (prompt `literal-v4`):
+
+- **Units.** One per DI line, whatever DI's handwriting label, one per word in no DI line,
+  and one per spot of ink no DI word covers (the missed-ink detector). Every line is read
+  because, on a page written by hand, DI labels short marks (single letters, two-digit
+  numbers) as printed at 300 dpi with `ocrHighResolution`; a reading that covers words DI
+  labels printed stays review-only (never removal geometry). On the first measured page that is about 80 units.
+- **One request per unit.** The image is the page's full-width row band at the profile's
+  resolution, `band_margin_points` (12) above and below the unit, with the unit marked by a
+  red rectangle `target_padding_points` (2) outside its ink, and the unit's ID. The model is
+  told to transcribe only the writing inside the rectangle, literally, keeping letter case
+  as written, and never to add text from around it; a single character is a valid answer,
+  and `empty` means nothing is written there. DI's text is never sent,
+  so the two readings stay independent. The answer must echo the unit ID, and `empty` must
+  match an empty text, or the unit fails. The earlier single request carrying the overview
+  and every crop answered for a sample and skipped most of a dense page, which is why each
+  unit gets its own request.
+- **Pacing.** Requests are spaced evenly at `vision_requests_per_minute` (30): Azure counts
+  `max_tokens` (`vision_max_output_tokens`, 400) in each request's token estimate, so with
+  about 1,500 estimated tokens a request, tokens per minute bind before requests per minute
+  on the 50-unit deployment. A 429 was not processed, so it is resent after the wait the
+  service asks for (`retry-after-ms`), at most `vision_rate_limit_retries` (4) times and
+  never more than `vision_rate_limit_max_wait_seconds` (60) each wait; every wait is logged.
+  About 80 units take 3 minutes or so.
+- **No page overview.** The model no longer sees the whole page, so it no longer proposes
+  protected boxes (signatures, stamps, drawings): protection comes only from the reviewer's
+  `local_review`. Handwriting that DI did not read and that is too large for the missed-ink
+  detector (`ink_spot_max_*`) is not read by the model either.
+- `max_units_per_page` (150) stops a page with more units before any vision request.
 
 Each completed page is saved under `<output>\recognition\` and reused on a rerun without
-any service call; a different page image, render dpi, DI add-ons, prompt, deployment or API
-version needs a new output directory. A vision request whose outcome is unknown (connection lost, timeout,
-cancellation) leaves a submission marker: the next run stops instead of sending the page
-again. Check the service usage first, then delete the marker deliberately. `evidence.json`
+any service call; a different page image, render dpi, DI add-ons, prompt, deployment, API
+version or unit setting needs a new output directory. DI's result and each unit's answer
+are saved as they arrive (`page-<n>-di.json`, `page-<n>-units\`), so a rerun after a failed
+unit sends only the units still missing. A page with any unit unanswered is not saved as
+complete and no `evidence.json` is written. A unit whose outcome is unknown (connection
+lost, timeout, cancellation) leaves a submission marker (`<unit>-submission.json`): the next
+run stops instead of sending it again. Check the service usage first, then delete the marker
+deliberately. `evidence.json`
 records page counts, token totals and seconds per page, but no endpoint or tenant ID.
 Logs never contain endpoints, tenant IDs, file names or document text.
 
@@ -298,6 +331,35 @@ match the reference exactly.
 - The reference was pre-filled from the 144 dpi run, so where a misreading was not noticed it
   favours that run. One page is a small sample: re-measure on more pages.
 
+#### Vision pass measured
+
+The same page and reference, with the per-unit vision pass (`gpt-4.1-2025-04-14`). A row is
+exact when the vision readings centred in its box match the reference exactly; "agree" counts
+rows where DI and vision read the same, and how many of those are right.
+
+| Prompt, profile | Units | Vision rows exact | Ignoring case | DI or vision exact | Agree (right) | Vision text on blank rows | Prompt tokens | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| `literal-v2` single request, `144dpi` | 12 proposals | 0/79 | 0/79 | 65/79 | 6 (0) | 0/5 | 10,463 | 16 |
+| `literal-v3`, `144dpi` | 80 | 48/79 | 55/79 | 71/79 | 43 (42) | 3/5 | 79,040 | 169 |
+| `literal-v3`, `300dpi-ocrhighres` | 75 | 50/79 | 58/79 | 69/79 | 45 (44) | 3/5 | 86,850 | 161 |
+| `literal-v4`, `144dpi` | 82 | 53/79 | 58/79 | **72/79** | 47 (46) | 4/5 | 85,936 | 171 |
+| `literal-v4`, `300dpi-ocrhighres` | 82 | **57/79** | **64/79** | 70/79 | **51 (50)** | 3/5 | 99,876 | 173 |
+
+- Reading each unit on its own turns the vision model from no usable second reading into one
+  that is right on most rows, and fixes rows DI misreads; together, one of the two is right on
+  70 to 72 rows, against 63 to 65 for DI alone.
+- Agreement is a strong signal: when DI and vision agree they are right on all rows but one.
+  Disagreements go to the reviewer, as every reading does.
+- `literal-v4` (keep letter case, nothing from outside the box, every DI line read) gained 5
+  and 7 rows. At 300 dpi with `ocrHighResolution`, DI labels short marks printed; reading every
+  line recovered them.
+- Still open: the model still writes some capitals in mixed case (5 to 7 rows), still adds
+  text from just outside the box on a few rows, and reads text in 3 to 4 of the 5 blank rows
+  (margin spots near other writing). Single digits remain its weakest point. A stronger model
+  (#29) and the band's height are the next things to measure.
+- Each page takes about 3 minutes (paced to 30 requests a minute, no 429 seen) and about
+  86,000 to 100,000 prompt tokens, against about 10,500 for the single request.
+
 Use existing authorized resources first and least-privilege DI/OpenAI data-plane roles.
 The opt-in azd composition in [handwriting-azure.md](handwriting-azure.md) prepares
 Foundry with a pinned vision deployment and Document Intelligence. It has no AI private
@@ -320,8 +382,8 @@ DI found no handwritten words and no crops were sent. A first real handwritten p
 end to end with five crops (about 10,500 prompt tokens in one request, which is why the
 vision deployment needs more than 10 capacity units). DI found 172 handwritten words, but
 the vision model returned only 30 words in 12 short proposals, none agreeing with DI, so
-every word stayed pending review. Vision coverage and accuracy on dense pages are not yet
-usable; service-side retention remains unverified.
+every word stayed pending review. That single request is replaced by the per-unit pass
+above (`literal-v4`); service-side retention remains unverified.
 
 ## Validation and empirical limitations
 

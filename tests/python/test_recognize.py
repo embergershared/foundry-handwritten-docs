@@ -1,7 +1,9 @@
 """The opt-in recognize stage with fake clients: no credentials, endpoints or uploads."""
 
 import asyncio
+import base64
 import copy
+import io
 import json
 import logging
 import subprocess
@@ -17,6 +19,7 @@ import httpx
 import pytest
 from openai import APIConnectionError, ContentFilterFinishReasonError, LengthFinishReasonError
 from openai.lib._parsing._completions import type_to_response_format_param
+from PIL import Image
 
 from handwritten_docs.config import (
     SERVICE_ENVIRONMENT,
@@ -26,17 +29,16 @@ from handwritten_docs.config import (
     load_service_settings,
 )
 from handwritten_docs.demo import generate
-from handwritten_docs.models import Box, Geometry, Word
 from handwritten_docs.pipeline import analyze
 from handwritten_docs.recognize import (
     SDK_LOGGERS,
     UNATTESTED,
-    crop_regions,
+    Pacer,
     main,
     open_clients,
     recognize_pages,
 )
-from handwritten_docs.services import Authorization, RecognitionAuthorization, VisionResponse
+from handwritten_docs.services import Authorization, RecognitionAuthorization, UnitResponse
 from handwritten_docs.storage import file_hash, read_json, write_json
 
 DI_ENDPOINT = "https://di.example.invalid/"
@@ -50,10 +52,16 @@ TARGETS = {
 # The default profile renders at the analysis dpi with no add-on.
 SERVICE = ServiceSettings(**TARGETS)
 HIGH_RESOLUTION = ServiceSettings(**TARGETS, recognition_profile="300dpi-ocrhighres")
-# The synthetic page renders upright at the default dpi: overview pixels per display point.
-SCALE = Settings().dpi / 72
-# A protected box as the vision fake reports it at the default dpi (10,15,20,25 in points).
-PROTECTED_PIXELS = {"x0": 20.0, "y0": 30.0, "x1": 40.0, "y1": 50.0}
+# The synthetic page: a printed heading, three handwritten DI lines and one drawing DI does
+# not read. Every DI line is a unit, whatever DI's handwriting label.
+READINGS = {
+    "L001": "Printed heading",
+    "L002": "Check clearance",
+    "L003": "42 mm",
+    "L004": "Crossing text",
+    "S001": "",
+}
+UNITS = list(READINGS)
 # Azure OpenAI strict structured outputs reject these keywords (Microsoft Learn,
 # "Structured outputs", JSON Schema support and limitations).
 UNSUPPORTED = {
@@ -74,21 +82,42 @@ UNSUPPORTED = {
 }
 
 
-def in_pixels(proposals: list[dict], scale: float) -> list[dict]:
-    """Display-point boxes as overview-image pixels: how the live model answers."""
-    return [p | {"box": {k: v * scale for k, v in p["box"].items()}} for p in proposals]
+def completion(unit_id: str, text: str) -> SimpleNamespace:
+    parsed = UnitResponse(
+        unit_id=unit_id,
+        status="complete",
+        empty=not text,
+        text=text,
+        kind="text" if text else "unknown",
+        uncertainty=[],
+        alternatives=[],
+    )
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                finish_reason="stop", message=SimpleNamespace(refusal=None, parsed=parsed)
+            )
+        ],
+        model="synthetic-model",
+        usage=SimpleNamespace(model_dump=lambda: {"prompt_tokens": 10, "completion_tokens": 5}),
+    )
+
+
+def unit_of(call: Any) -> str:
+    return call.kwargs["messages"][1]["content"][0]["text"].removeprefix("unit_id: ")
+
+
+def band_of(call: Any) -> Image.Image:
+    url = call.kwargs["messages"][1]["content"][1]["image_url"]["url"]
+    return Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])))
 
 
 class Fakes:
-    """Fake DI and vision clients that replay the synthetic demo evidence.
+    """Fake DI and vision clients: DI replays the synthetic demo evidence, and the vision
+    fake answers each unit from `readings` (an empty string is an EMPTY answer)."""
 
-    The vision fake answers in overview pixels, as GPT-4.1 did in the first live smoke test.
-    """
-
-    def __init__(self, demo_evidence: Path, scale: float = SCALE) -> None:
-        page = read_json(demo_evidence, 20_000_000)["pages"][0]
-        self.display_proposals = page["vision"]["proposals"]
-        raw = page["di"]
+    def __init__(self, demo_evidence: Path, readings: dict[str, str] | None = None) -> None:
+        raw = read_json(demo_evidence, 20_000_000)["pages"][0]["di"]
         poller = SimpleNamespace(
             result=AsyncMock(
                 return_value=SimpleNamespace(as_dict=lambda: copy.deepcopy(raw)),
@@ -96,24 +125,9 @@ class Fakes:
             continuation_token=lambda: "synthetic-operation",
         )
         self.di = SimpleNamespace(begin_analyze_document=AsyncMock(return_value=poller))
-        parsed = VisionResponse(
-            status="complete",
-            proposals=in_pixels(self.display_proposals, scale),
-            protected=[{k: v * scale / SCALE for k, v in PROTECTED_PIXELS.items()}],
-            protection_complete=False,
-        )
-        self.completion = SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    finish_reason="stop", message=SimpleNamespace(refusal=None, parsed=parsed)
-                )
-            ],
-            model="synthetic-model",
-            usage=SimpleNamespace(
-                model_dump=lambda: {"prompt_tokens": 10, "completion_tokens": 5}
-            ),
-        )
-        self.parse = AsyncMock(return_value=self.completion)
+        self.readings = dict(READINGS if readings is None else readings)
+        self.completion = completion("L001", READINGS["L001"])
+        self.parse = AsyncMock(side_effect=self.answer)
         self.openai = SimpleNamespace(
             beta=SimpleNamespace(
                 chat=SimpleNamespace(completions=SimpleNamespace(parse=self.parse))
@@ -121,12 +135,20 @@ class Fakes:
         )
         self.opened = 0
 
+    async def answer(self, **kwargs: Any) -> SimpleNamespace:
+        unit = unit_of(SimpleNamespace(kwargs=kwargs))
+        return completion(unit, self.readings[unit])
+
     @asynccontextmanager
     async def factory(
         self, service: ServiceSettings, settings: Settings
     ) -> AsyncIterator[tuple[Any, Any]]:
         self.opened += 1
         yield self.di, self.openai
+
+
+async def no_sleep(seconds: float) -> None:
+    return None
 
 
 def grants(source: Path, **changes: Any) -> RecognitionAuthorization:
@@ -156,13 +178,20 @@ def run(source: Path, output: Path, fakes: Fakes, **kwargs: Any) -> dict:
     service = kwargs.pop("service", SERVICE)
     return asyncio.run(
         recognize_pages(
-            source, "1", output, Settings(), service, authorization, fakes.factory, **kwargs
+            source,
+            "1",
+            output,
+            Settings(),
+            service,
+            authorization,
+            fakes.factory,
+            sleep=kwargs.pop("sleep", no_sleep),
         )
     )
 
 
-def test_vision_response_schema_meets_strict_structured_outputs() -> None:
-    schema = type_to_response_format_param(VisionResponse)["json_schema"]["schema"]
+def test_unit_response_schema_meets_strict_structured_outputs() -> None:
+    schema = type_to_response_format_param(UnitResponse)["json_schema"]["schema"]
 
     def walk(node: Any) -> None:
         if isinstance(node, dict):
@@ -186,37 +215,72 @@ def test_live_evidence_is_accepted_by_offline_analyze(demo: tuple, tmp_path: Pat
     assert evidence == read_json(output / "evidence.json", 20_000_000)
     page = evidence["pages"][0]
     assert page["local_review"] == UNATTESTED
-    assert page["vision"]["prompt_version"] == "literal-v2"
+    assert page["vision"]["prompt_version"] == "literal-v4"
     assert evidence["provenance"]["mode"] == "live"
-    assert evidence["provenance"]["usage"]["prompt_tokens"] == 10
+    assert page["vision"]["usage"]["units"] == len(UNITS)
+    assert evidence["provenance"]["usage"]["prompt_tokens"] == 10 * len(UNITS)
     text = (output / "evidence.json").read_text(encoding="utf-8")
     assert "example.invalid" not in text and "synthetic-tenant" not in text
     assert fakes.di.begin_analyze_document.call_args.args[0] == "prebuilt-layout"
-    content = fakes.parse.call_args.kwargs["messages"][1]["content"]
-    assert len(content) >= 5  # context, the page overview and at least one crop
-    assert fakes.parse.call_args.kwargs["response_format"] is VisionResponse
+    assert fakes.parse.call_args.kwargs["response_format"] is UnitResponse
     analysis = analyze(source, output / "evidence.json", tmp_path / "run", "1", Settings())
     assert analysis.pages[0].annotations
     assert analysis.pages[0].protection_complete is False
 
 
-def test_vision_boxes_in_overview_pixels_become_display_points(
+def test_every_unit_is_read_once_and_bound_to_its_words_by_index(
     demo: tuple, tmp_path: Path
 ) -> None:
     source, fakes = demo
     evidence = run(source, tmp_path / "recognized", fakes)
-    vision = evidence["pages"][0]["vision"]
-    expected = [p["box"] for p in fakes.display_proposals]
-    boxes = [p["box"] for p in vision["proposals"]]
-    assert len(boxes) == len(expected)
-    assert all(box == pytest.approx(want) for box, want in zip(boxes, expected, strict=True))
-    assert vision["protected"] == [{"x0": 10.0, "y0": 15.0, "x1": 20.0, "y1": 25.0}]
-    context = fakes.parse.call_args.kwargs["messages"][1]["content"][0]["text"]
-    assert "'image_width': 600" in context and "'image_height': 800" in context
-    assert "page overview image pixels" in context
-    labels = [part["text"] for part in fakes.parse.call_args.kwargs["messages"][1]["content"]
-              if part["type"] == "text" and part["text"].startswith("crop ")]  # fmt: skip
-    assert labels and all("overview pixel box" in label for label in labels)
+    assert [unit_of(call) for call in fakes.parse.call_args_list] == UNITS
+    # Every request is one full-width band of the page; DI's text is never sent.
+    for call in fakes.parse.call_args_list:
+        assert band_of(call).width == 600
+        sent = json.dumps(call.kwargs["messages"][1]["content"][0])
+        assert all(t not in sent for t in READINGS.values() if t)
+    proposals = {p["id"]: p for p in evidence["pages"][0]["vision"]["proposals"]}
+    assert [proposals[u]["word_indexes"] for u in UNITS] == [[0], [1], [2], [3], []]
+    assert proposals["S001"]["empty"] is True and proposals["S001"]["text"] == ""
+    assert evidence["pages"][0]["vision"]["protected"] == []
+
+
+def test_readings_reach_review_and_empty_ones_never_erase(tmp_path: Path) -> None:
+    source, evidence_path = generate(tmp_path / "input")
+    readings = READINGS | {"L002": "Check clearence", "L003": "", "S001": "zigzag"}
+    fakes = Fakes(evidence_path, readings)
+    run(source, tmp_path / "recognized", fakes)
+    analysis = analyze(
+        source, tmp_path / "recognized" / "evidence.json", tmp_path / "run", "1", Settings()
+    )
+    by_words = {tuple(a.word_indexes): a for a in analysis.pages[0].annotations}
+    assert "DI/vision transcription disagreement" in by_words[(1,)].reasons
+    # An EMPTY answer on a DI line keeps DI's text and goes to the reviewer.
+    empty = by_words[(2,)]
+    assert empty.text == "42 mm" and empty.ocr_text == "42 mm"
+    assert "vision saw no handwriting where Document Intelligence read text" in empty.reasons
+    assert by_words[(3,)].text == "Crossing text" and by_words[(3,)].grounded
+    # The printed heading is read too, but stays review-only (never removal geometry).
+    heading = by_words[(0,)]
+    assert heading.grounded is False
+    assert "Document Intelligence labels this text printed" in heading.reasons
+    # The drawing DI missed is read by vision: one ungrounded item, not a second ink flag.
+    spot = by_words[()]
+    assert spot.text == "zigzag" and spot.grounded is False
+    assert sum(1 for a in analysis.pages[0].annotations if not a.word_indexes) == 1
+
+
+def test_an_empty_answer_on_missed_ink_keeps_the_ink_flag(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    run(source, tmp_path / "recognized", fakes)
+    analysis = analyze(
+        source, tmp_path / "recognized" / "evidence.json", tmp_path / "run", "1", Settings()
+    )
+    spots = [a for a in analysis.pages[0].annotations if not a.word_indexes]
+    assert len(spots) == 1
+    assert (
+        spots[0].text == "" and "ink not recognized by Document Intelligence" in spots[0].reasons
+    )
 
 
 def test_the_default_profile_is_144_dpi_without_add_ons(demo: tuple, tmp_path: Path) -> None:
@@ -235,33 +299,23 @@ def test_the_default_profile_is_144_dpi_without_add_ons(demo: tuple, tmp_path: P
     }
 
 
-def test_high_resolution_profile_reaches_the_services(tmp_path: Path) -> None:
-    source, evidence_path = generate(tmp_path / "input")
-    # The image is 1250 x 1667 pixels, so its vertical scale differs from 300/72 by rounding;
-    # the fake answers at 300/72 and the boxes come back within that rounding.
-    fakes = Fakes(evidence_path, scale=HIGH_RESOLUTION.render_dpi / 72)
+def test_high_resolution_profile_reaches_the_services(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
     evidence = run(source, tmp_path / "recognized", fakes, service=HIGH_RESOLUTION)
     assert fakes.di.begin_analyze_document.call_args.kwargs["features"] == ["ocrHighResolution"]
+    # The 300 x 400 point page renders 1250 x 1667 pixels at 300 dpi.
+    assert {band_of(call).width for call in fakes.parse.call_args_list} == {1250}
     assert evidence["provenance"]["recognition"] == {
         "profile": "300dpi-ocrhighres",
         "render_dpi": 300,
         "di_features": ["ocrHighResolution"],
     }
-    context = fakes.parse.call_args.kwargs["messages"][1]["content"][0]["text"]
-    assert "'image_width': 1250" in context and "'image_height': 1667" in context
-    vision = evidence["pages"][0]["vision"]
-    expected = [p["box"] for p in fakes.display_proposals]
-    boxes = [p["box"] for p in vision["proposals"]]
-    assert all(
-        box == pytest.approx(want, rel=1e-3) for box, want in zip(boxes, expected, strict=True)
+    # The analysis raster keeps its own dpi; DI coordinates scale by page size, and the
+    # missed-ink spot found at 300 dpi still matches the one found at 144.
+    analysis = analyze(
+        source, tmp_path / "recognized" / "evidence.json", tmp_path / "run", "1", Settings()
     )
-    assert vision["protected"] == [
-        pytest.approx({"x0": 10, "y0": 15, "x1": 20, "y1": 25}, rel=1e-3)
-    ]
-    # The analysis raster keeps its own dpi; DI coordinates scale by page size.
-    analysis = analyze(source, tmp_path / "recognized" / "evidence.json", tmp_path / "run", "1",
-                       Settings())  # fmt: skip
-    assert analysis.pages[0].annotations
+    assert sum(1 for a in analysis.pages[0].annotations if not a.word_indexes) == 1
 
 
 @pytest.mark.parametrize(
@@ -270,6 +324,7 @@ def test_high_resolution_profile_reaches_the_services(tmp_path: Path) -> None:
         HIGH_RESOLUTION,
         SERVICE.model_copy(update={"render_dpi": 300}),
         SERVICE.model_copy(update={"di_features": ("ocrHighResolution",)}),
+        SERVICE.model_copy(update={"band_margin_points": 24}),
     ],
 )
 def test_changed_recognition_inputs_never_reuse_a_result(
@@ -289,7 +344,7 @@ def test_completed_pages_are_reused_without_service_calls(demo: tuple, tmp_path:
     first = run(source, output, fakes)
     second = run(source, output, fakes)
     assert fakes.di.begin_analyze_document.call_count == 1
-    assert fakes.parse.call_count == 1
+    assert fakes.parse.call_count == len(UNITS)
     assert second["provenance"]["usage"]["reused_pages"] == 1
     assert second["pages"] == first["pages"]
 
@@ -312,57 +367,85 @@ def test_authorization_is_checked_before_any_client_exists(
     assert fakes.di.begin_analyze_document.call_count == 0
 
 
-def test_ambiguous_vision_submission_is_never_resent(demo: tuple, tmp_path: Path) -> None:
+def test_an_ambiguous_unit_stops_the_page_and_a_rerun_resumes_only_missing_units(
+    demo: tuple, tmp_path: Path
+) -> None:
     source, fakes = demo
     output = tmp_path / "recognized"
     request = httpx.Request("POST", OPENAI_ENDPOINT)
-    fakes.parse.side_effect = APIConnectionError(request=request)
+    answers = [completion("L001", READINGS["L001"]), APIConnectionError(request=request)]
+    fakes.parse.side_effect = answers
     with pytest.raises(APIConnectionError):
         run(source, output, fakes)
-    assert (output / "recognition" / "page-1-vision-submission.json").exists()
-    fakes.parse.side_effect = None
+    units = output / "recognition" / "page-1-units"
+    assert (units / "L001.json").exists() and (units / "L002-submission.json").exists()
+    # The page is not complete: nothing is cached as a page or written as evidence.
+    assert not (output / "recognition" / "page-1.json").exists()
+    assert not (output / "evidence.json").exists()
+    fakes.parse.side_effect = fakes.answer
     with pytest.raises(ValueError, match="outcome unknown"):
         run(source, output, fakes)
-    assert fakes.parse.call_count == 1
+    assert fakes.parse.call_count == 2
+    # After checking the service usage, the owner deletes the marker deliberately.
+    (units / "L002-submission.json").unlink()
+    run(source, output, fakes)
+    assert [unit_of(call) for call in fakes.parse.call_args_list[2:]] == UNITS[1:]
     assert fakes.di.begin_analyze_document.call_count == 1
 
 
 def test_known_vision_failure_allows_a_deliberate_rerun(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
     output = tmp_path / "recognized"
-    fakes.completion.choices[0].message.refusal = "refused"
-    with pytest.raises(ValueError, match="refused or truncated"):
+    fakes.readings["L002"] = " "  # an answer with neither text nor EMPTY is rejected
+    with pytest.raises(ValueError):
         run(source, output, fakes)
-    assert not (output / "recognition" / "page-1-vision-submission.json").exists()
-    fakes.completion.choices[0].message.refusal = None
+    assert not list((output / "recognition" / "page-1-units").glob("*-submission.json"))
+    assert not (output / "recognition" / "page-1.json").exists()
+    fakes.readings["L002"] = READINGS["L002"]
     run(source, output, fakes)
-    assert fakes.parse.call_count == 2
+    assert fakes.parse.call_count == 2 + len(UNITS) - 1
 
 
-def test_crop_limit_fails_before_the_vision_call(demo: tuple, tmp_path: Path) -> None:
+def test_requests_are_paced_to_the_deployment_limit(demo: tuple, tmp_path: Path) -> None:
     source, fakes = demo
-    service = SERVICE.model_copy(update={"max_crops_per_page": 0})
-    with pytest.raises(ValueError, match="max_crops_per_page"):
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    service = SERVICE.model_copy(update={"vision_requests_per_minute": 6})
+    run(source, tmp_path / "recognized", fakes, service=service, sleep=sleep)
+    # 6 a minute is one every 10 s; the fake sleep returns at once, so the waits add up.
+    assert len(waits) == len(UNITS) - 1
+    assert 9 < waits[0] <= 10
+
+
+def test_pacer_spreads_requests_evenly() -> None:
+    now = [100.0]
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        now[0] += seconds
+
+    pace = Pacer(30, sleep, clock=lambda: now[0])
+
+    async def three() -> None:
+        await pace()
+        await pace()
+        now[0] += 5
+        await pace()
+
+    asyncio.run(three())
+    assert waits == [2.0]
+
+
+def test_unit_limit_fails_before_the_vision_call(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    service = SERVICE.model_copy(update={"max_units_per_page": 3})
+    with pytest.raises(ValueError, match="max_units_per_page"):
         run(source, tmp_path / "recognized", fakes, service=service)
     assert fakes.parse.call_count == 0
-
-
-def test_crop_regions_merge_nearby_handwriting_only() -> None:
-    geom = Geometry(page=1, media=(0, 0, 200, 200), crop=(0, 0, 200, 200), rotation=0,
-                    width=200, height=200)  # fmt: skip
-
-    def word(x0: float, y0: float, handwritten: bool = True) -> Word:
-        box = Box(x0=x0, y0=y0, x1=x0 + 20, y1=y0 + 10)
-        return Word(text="w", box=box, confidence=1, offset=0, length=1,
-                    handwritten=handwritten, style_confidence=1)  # fmt: skip
-
-    regions = crop_regions(
-        [word(10, 10), word(35, 10), word(10, 150), word(100, 100, handwritten=False)],
-        geom,
-        margin=5,
-        limit=5,
-    )
-    assert regions == [Box(x0=5, y0=5, x1=60, y1=25), Box(x0=5, y0=145, x1=35, y1=165)]
 
 
 def test_offline_stages_load_no_network_clients() -> None:
@@ -427,27 +510,27 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     approval = tmp_path / "approval.json"
     write_json(approval, grants(source))
     args = [str(source), "--output", str(tmp_path / "ok"), "--pages", "1"]
-    assert main([*args, "--authorization", str(approval)], fakes.factory) == 0
+    assert main([*args, "--authorization", str(approval)], fakes.factory, no_sleep) == 0
     assert json.loads((tmp_path / "ok" / "evidence.json").read_text(encoding="utf-8"))
 
     write_json(approval, grants(source, endpoint="https://other.example.invalid/"))
     bad = [str(source), "--output", str(tmp_path / "bad"), "--pages", "1"]
     with caplog.at_level(logging.ERROR):
-        assert main([*bad, "--authorization", str(approval)], fakes.factory) == 1
+        assert main([*bad, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
     assert "PermissionError" in caplog.text
     assert "example.invalid" not in caplog.text and str(source) not in caplog.text
 
     caplog.clear()
     monkeypatch.delenv("AZURE_OPENAI_ENDPOINT")
     with caplog.at_level(logging.ERROR):
-        assert main([*bad, "--authorization", str(approval)], fakes.factory) == 1
+        assert main([*bad, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
     assert "AZURE_OPENAI_ENDPOINT" in caplog.text
 
     caplog.clear()
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", OPENAI_ENDPOINT)
     monkeypatch.setenv("AZURE_VISION_DEPLOYMENT", "not a valid name https://leak.example.invalid")
     with caplog.at_level(logging.ERROR):
-        assert main([*bad, "--authorization", str(approval)], fakes.factory) == 1
+        assert main([*bad, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
 
 
@@ -470,8 +553,8 @@ def test_parse_helper_errors_are_known_outcomes_and_clean_exits(
     write_json(approval, grants(source))
     output = tmp_path / "recognized"
     args = [str(source), "--output", str(output), "--pages", "1"]
-    assert main([*args, "--authorization", str(approval)], fakes.factory) == 1
-    assert not (output / "recognition" / "page-1-vision-submission.json").exists()
+    assert main([*args, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
+    assert not list(output.glob("recognition/page-1-units/*-submission.json"))
     assert all(logging.getLogger(name).level == logging.WARNING for name in SDK_LOGGERS)
 
 

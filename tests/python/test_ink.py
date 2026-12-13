@@ -74,6 +74,8 @@ def test_missed_handwriting_becomes_a_pending_review_item_without_text(tmp_path:
     entry["vision"]["proposals"] = [
         p for p in entry["vision"]["proposals"] if p["text"] != "42 mm"
     ]
+    # Readings bind to DI words by index: the words after the removed one move up by one.
+    entry["vision"]["proposals"][1]["word_indexes"] = [2]
     write_json(evidence_path, evidence)
     settings = Settings()
     output = tmp_path / "run"

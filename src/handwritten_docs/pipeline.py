@@ -131,7 +131,8 @@ def analyze(
             if not Box(x0=0, y0=0, x1=geom.width, y1=geom.height).contains(b):
                 raise ValueError("protected region outside page")
         image = render(source, geom, settings)
-        exclude = protected + [proposal.box for proposal in vision.proposals]
+        # Ink a vision reading covers is already a review item; an empty reading covers nothing.
+        exclude = protected + [p.box for p in vision.proposals if not p.empty]
         for spot in unrecognized_ink(image, geom, words, exclude, settings):
             annotations.append(ink_annotation(geom, spot))
         raster_path.parent.mkdir(parents=True, exist_ok=True)
