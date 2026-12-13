@@ -115,6 +115,8 @@ class PageAnalysis(Record):
     ocr_complete: StrictBool = False
     tables: list[dict] = Field(default_factory=list)
     formulas: list[dict] = Field(default_factory=list)
+    # Page-type profile result (layout.py): the page type and its rows of annotation IDs.
+    layout: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def valid_regions(self) -> "PageAnalysis":

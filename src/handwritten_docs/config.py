@@ -31,6 +31,9 @@ class Settings(BaseModel):
     ink_spot_max_width_fraction: float = Field(default=0.3, gt=0, le=1)
     ink_spot_word_padding_points: float = Field(default=1.5, ge=0, le=12)
     ink_spot_link_points: float = Field(default=1, gt=0, le=6)
+    # Table-of-contents profile (layout.py): a row's indent level starts a new level where its
+    # left edge is more than this far right of the previous one.
+    toc_indent_points: float = Field(default=8, gt=0, le=72)
     ocr_threshold: float = Field(default=0.99, ge=0, le=1)
     style_threshold: float = Field(default=0.99, ge=0, le=1)
     # Repeated-word check (repeats.py): across the selected pages, a word one letter away (two
@@ -96,6 +99,10 @@ class ServiceSettings(BaseModel):
     recognition_profile: str = DEFAULT_RECOGNITION_PROFILE
     render_dpi: int = Field(ge=72, le=300)
     di_features: tuple[Literal["ocrHighResolution", "formulas"], ...]
+    # Page-type profiles (layout.py): a unit in a known page layout (a table of contents) gets a
+    # context line saying which column it is in. On by default on measured evidence (#36,
+    # docs/handwriting-poc.md, "Page-type profiles measured"); HANDWRITTEN_DOCS_PAGE_PROFILES=off.
+    page_profiles: bool = True
 
     @model_validator(mode="before")
     @classmethod
@@ -119,7 +126,10 @@ SERVICE_ENVIRONMENT = {
     "vision_deployment": "AZURE_VISION_DEPLOYMENT",
 }
 # Optional recognition tuning; unset keeps the ServiceSettings defaults.
-SERVICE_OPTIONS = {"recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE"}
+SERVICE_OPTIONS = {
+    "recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE",
+    "page_profiles": "HANDWRITTEN_DOCS_PAGE_PROFILES",
+}
 
 
 def load_service_settings() -> ServiceSettings:
@@ -132,4 +142,8 @@ def load_service_settings() -> ServiceSettings:
     values: dict = {key: os.environ[name].strip() for key, name in SERVICE_ENVIRONMENT.items()}
     if profile := os.environ.get(SERVICE_OPTIONS["recognition_profile"], "").strip():
         values["recognition_profile"] = profile
+    if switch := os.environ.get(SERVICE_OPTIONS["page_profiles"], "").strip().lower():
+        if switch not in ("on", "off"):
+            raise ValueError(SERVICE_OPTIONS["page_profiles"] + " must be on or off")
+        values["page_profiles"] = switch == "on"
     return ServiceSettings(**values)

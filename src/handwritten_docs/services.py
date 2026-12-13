@@ -209,9 +209,15 @@ class FoundryVision:
         self.max_output_tokens = max_output_tokens
         self.retries, self.max_wait, self.sleep = rate_limit_retries, rate_limit_max_wait, sleep
 
-    async def read(self, unit_id: str, band: bytes) -> UnitReading:
-        content: list[dict] = [
-            {"type": "text", "text": f"unit_id: {unit_id}"},
+    async def read(self, unit_id: str, band: bytes, hint: str | None = None) -> UnitReading:
+        """One unit; `hint` is a page-type profile's context line (layout.py), else none.
+
+        Without a hint the request is the same as before profiles existed.
+        """
+        content: list[dict] = [{"type": "text", "text": f"unit_id: {unit_id}"}]
+        if hint:
+            content.append({"type": "text", "text": f"context: {hint}"})
+        content += [
             {
                 "type": "image_url",
                 "image_url": {
