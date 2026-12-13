@@ -240,12 +240,15 @@ What DI and the vision model see is a named profile, chosen with the optional
 
 | Profile | Page image sent to both services | DI add-ons |
 |---|---|---|
-| `144dpi` (default) | 144 dpi | none |
-| `300dpi-ocrhighres` | 300 dpi | `ocrHighResolution` (paid add-on) |
+| `300dpi-ocrhighres` (default) | 300 dpi | `ocrHighResolution` (paid add-on) |
+| `144dpi` | 144 dpi | none |
 
-Both scored well on the first measured page, each better on different rows (see
-[Recognition inputs measured](#recognition-inputs-measured)), so tuning runs a page with one,
-then the other, into two output folders and compares them. The profile, render dpi and
+`300dpi-ocrhighres` reads the measured page best on every count against the corrected reference
+(see [Recognition inputs measured](#recognition-inputs-measured)), so it is the default (#43). Each
+still reads some rows the other misses, so tuning runs a page with one, then the other, into two
+output folders and compares them. A run without the variable renders at 300 dpi with the add-on;
+an output folder that already holds a page recognized with `144dpi` is refused, so use a new
+folder or set `144dpi`. The profile, render dpi and
 add-ons are recorded in `evidence.json` under `provenance.recognition`. A new profile is one
 entry in `RECOGNITION_PROFILES` in `config.py`; an unknown name fails before any call. The
 analysis raster keeps its own `dpi`: DI and vision coordinates are scaled by page size, so
@@ -272,9 +275,9 @@ already holding the page with other inputs is refused); remove the variable to g
 the default:
 
 ```powershell
-$env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '300dpi-ocrhighres'
-.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>-300dpi-ocrhighres
-.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>-300dpi-ocrhighres\evidence.json --output artifacts\<run>-300dpi-ocrhighres
+$env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '144dpi'
+.venv\Scripts\python -m handwritten_docs.recognize local-data\<file>.pdf --pages 1 --authorization local-data\approval.json --output artifacts\<run>-144dpi
+.venv\Scripts\python -m handwritten_docs analyze local-data\<file>.pdf --pages 1 --evidence artifacts\<run>-144dpi\evidence.json --output artifacts\<run>-144dpi
 Remove-Item Env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE
 ```
 
