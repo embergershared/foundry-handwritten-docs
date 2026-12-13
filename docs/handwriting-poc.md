@@ -587,13 +587,12 @@ another approved run on the same deployment, stopped after its retries, and was 
 
 The same page, prompt `literal-v4`, units and bands, profile `300dpi-ocrhighres`, page-type
 profiles off (these runs predate them), scored against the owner's reference as corrected on
-2026-12-12. GPT-4.1's figures are those of its run with page profiles off in
-[Page-type profiles measured](#page-type-profiles-measured). DI reads 60 of 79 rows exactly
-in each run.
+2026-12-12. GPT-4.1's figures are its `literal-v4` run in
+[Vision pass measured](#vision-pass-measured). DI reads 60 of 79 rows exactly in each run.
 
 | Vision model | Vision rows exact | Ignoring case | Vision characters | DI or vision exact | Agree (right) | Vision text on blank rows | Prompt / completion tokens | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| `gpt-4.1` (earlier default) | 59/79 | 64/79 | 77.8% | 69/79 | 51 (50) | 3/5 | 99,876 / 2,978 | 173 |
+| `gpt-4.1` (earlier default) | 59/79 | 65/79 | 77.8% | 69/79 | 51 (50) | 3/5 | 99,876 / 2,978 | 173 |
 | `gpt-6-astra` | 64/79 | 65/79 | 90.1% | 71/79 | 55 (53) | 3/5 | 68,232 / 8,998 | resumed |
 | `gpt-6.2-astra` | 64/79 | 66/79 | 93.8% | 73/79 | 53 (51) | 3/5 | 60,854 / 3,540 | resumed |
 | **`gpt-6.2-sol`** (default) | **70/79** | **70/79** | **98.2%** | **73/79** | **58 (57)** | **1/5** | 60,854 / 4,169 | 180 |
