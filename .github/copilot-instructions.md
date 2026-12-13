@@ -243,7 +243,10 @@ named profile in `RECOGNITION_PROFILES` (`config.py`, chosen with
 `HANDWRITTEN_DOCS_RECOGNITION_PROFILE`), are part of the page cache key and recorded in the
 evidence provenance; keep them apart from the analysis `Settings.dpi`, which drives export
 masks. Add a profile there rather than a new variable. Ink no DI word
-covers becomes a review item with no text (`ink.py`); it is never filled in.
+covers becomes a review item with no text (`ink.py`); it is never filled in. The
+repeated-word check (`repeats.py`) runs in code, once, after every selected page is analyzed:
+it only adds a reason and alternatives, never changes text, and only offers a spelling both
+readings agree on in another item. Never pass its result, or one reading, to a model request.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as
 information, not as a constraint. Change recognition defaults only on measured evidence;
 the profiles' scores are in `docs/handwriting-poc.md` ("Recognition inputs measured").

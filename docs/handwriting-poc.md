@@ -57,6 +57,22 @@ reads it. Ink centred in a vision reading or a protected box is already a review
 not flagged again; specks, rules and borders are ignored by size. The size limits are
 `ink_spot_*` settings, in display points, so they hold at any render dpi.
 
+`analyze` then runs a **repeated-word check** across all selected pages (`repeats.py`): a word
+one letter away (two letters, from `repeat_long_length` letters) from a spelling that both
+readings agree on in **another** item gets the reason "spelled differently where both readings
+agree elsewhere in the selected pages", with that spelling offered as an alternative. It
+catches a misread a confidence threshold cannot: the wrong reading of a repeated word can be
+the more confident one. Nothing is corrected, and no model request ever sees another reading.
+- Only a spelling both readings agree on counts; a spelling one reader produced is never
+  offered. An item whose vision reading saw nothing, or that the vision pass did not read,
+  confirms nothing.
+- Spellings are compared ignoring letter case (the DI/vision comparison already checks case).
+  Words that differ in a digit (a row number, a date), a singular and its plural (a trailing
+  `s`, `repeat_skip_plural`), and words shorter than `repeat_min_length` are not compared.
+- When both readings got the same word wrong the same way and the right spelling is agreed
+  on elsewhere, both items are flagged, each offered the other's spelling.
+- It compares single words; repeated phrases are not grouped yet.
+
 If you edit `text`, refresh the content-bound digest first:
 
 **PowerShell (workstation), repository root:**
