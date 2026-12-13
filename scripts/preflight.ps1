@@ -116,6 +116,7 @@ $featureSettings = [ordered] @{
     roleAssignments   = $true
     aiFoundry         = $false
     documentIntelligence = $false
+    aiSearch          = $false
 }
 
 $supportedFeatures = @($featureSettings.Keys)
@@ -324,7 +325,7 @@ foreach ($principalId in $operatorPrincipalIds) {
     }
 }
 
-if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence) {
+if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence -or $featureSettings.aiSearch) {
     $aiSettings = Get-HandwritingDeploymentSettings -ReadValue {
         param($name)
         $value = & azd env get-value $name 2>$null
@@ -351,6 +352,16 @@ if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence) {
         ))
         Assert-HandwritingComparisonQuota -Settings $aiSettings -MainModels $models -MainUsage $usage `
             -CompareModels $compareModels -CompareUsage $compareUsage
+    }
+    if ($featureSettings.aiSearch) {
+        $searchSettings = Get-KnowledgeSearchSettings -ReadValue {
+            param($name)
+            $value = & azd env get-value $name 2>$null
+            if ($LASTEXITCODE -eq 0) { $value }
+        }
+        Assert-KnowledgeSearchSettings -Settings $searchSettings -AiFoundry ([bool] $featureSettings.aiFoundry)
+        Assert-EmbeddingModelQuota -Settings $searchSettings -Models $models -Usage $usage
+        Assert-EmbeddingModelQuota -Settings $searchSettings -Models $models -Usage $usage -Prefix AZURE_TEXT_EMBEDDING
     }
     if ($featureSettings.documentIntelligence) {
         $serviceSkus = @(Invoke-AzJson -Arguments @(

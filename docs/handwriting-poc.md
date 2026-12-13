@@ -176,13 +176,15 @@ DI pixels/inches are scaled against that exact rendered page, with aspect/orient
 validation. Code-point spans are checked against word content, including non-BMP text;
 partial handwriting spans do not provide full-word strong style evidence.
 Table row/column/cell context and literal formula records are retained separately.
-Readings of ink DI did not read, and DI-only handwriting, are review-only. Refusals, content
-filter blocks, invalid enums/spans/geometry and unknown schema fields fail explicitly. Two unit
-answers are not failures, since at temperature 0 the same answer comes back on every rerun and
-would stop every run at that unit (a reasoning model, not run at temperature 0, was seen
-repeating the same contradiction three times too): an answer whose `empty` flag and text disagree is read by its
-text (text means not empty), and an answer cut off at the output limit (a repeating answer) is
-no vision reading. Both are saved, so they are never sent again, and the item goes to review
+Readings of ink DI did not read, and DI-only handwriting, are review-only. Refusals, invalid
+enums/spans/geometry and unknown schema fields fail explicitly. Three unit answers are not
+failures, since at temperature 0 the same answer comes back on every rerun and would stop every
+run at that unit (a reasoning model, not run at temperature 0, was seen repeating the same
+contradiction three times too):
+an answer whose `empty` flag and text disagree is read by its text (text means not empty), and an
+answer cut off at the output limit (a repeating answer) or a request the content filter blocks
+(HTTP 400 `content_filter` or `content_policy_violation`, or a filtered answer) is no vision
+reading. Both are saved, so they are never sent again, and the item goes to review
 with the reason; a line item keeps DI's text.
 
 The import envelope preserves raw responses through the evidence digest; retain the

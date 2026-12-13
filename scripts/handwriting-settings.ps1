@@ -182,3 +182,98 @@ function Assert-HandwritingModelQuota {
         throw 'Regional model quota is missing or insufficient; no automatic quota increase is permitted.'
     }
 }
+
+function Get-KnowledgeSearchSettings {
+    param([Parameter(Mandatory)] [scriptblock] $ReadValue)
+
+    $defaults = [ordered] @{
+        AZURE_EMBEDDING_DEPLOYMENT = 'knowledge-embedding'
+        AZURE_EMBEDDING_MODEL = 'Cohere-Embed-V5-Pro'
+        AZURE_EMBEDDING_MODEL_VERSION = '1'
+        AZURE_EMBEDDING_CAPACITY = '100'
+        AZURE_TEXT_EMBEDDING_DEPLOYMENT = 'knowledge-text-embedding'
+        AZURE_TEXT_EMBEDDING_MODEL = 'text-embedding-3-large'
+        AZURE_TEXT_EMBEDDING_MODEL_VERSION = '1'
+        AZURE_TEXT_EMBEDDING_CAPACITY = '50'
+        AZURE_SEARCH_SKU = 'basic'
+    }
+    $settings = @{}
+    foreach ($name in $defaults.Keys) {
+        $value = & $ReadValue $name
+        $settings[$name] = if ([string]::IsNullOrWhiteSpace($value)) { $defaults[$name] } else { $value.Trim() }
+    }
+    return $settings
+}
+
+function Assert-KnowledgeSearchSettings {
+    param(
+        [Parameter(Mandatory)] [hashtable] $Settings,
+        [Parameter(Mandatory)] [bool] $AiFoundry
+    )
+
+    if (-not $AiFoundry) {
+        throw 'aiSearch needs aiFoundry: the embedding deployment and the hosted agent live in the Foundry account.'
+    }
+    # AZURE_EMBEDDING_*: the multimodal model for crop images; AZURE_TEXT_EMBEDDING_*: the text model
+    # Search can vectorize queries with natively (docs/decisions/0002-knowledge-search.md).
+    foreach ($prefix in @('AZURE_EMBEDDING', 'AZURE_TEXT_EMBEDDING')) {
+        if ($Settings["${prefix}_DEPLOYMENT"] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$') {
+            throw "${prefix}_DEPLOYMENT must be a valid 1-64 character deployment name."
+        }
+        # Partner and OpenAI embedding models publish integer versions ('1'), others dated ones; latest is never accepted.
+        if ($Settings["${prefix}_MODEL"] -cnotmatch '^[A-Za-z0-9][A-Za-z0-9.-]+$' -or
+            $Settings["${prefix}_MODEL_VERSION"] -cnotmatch '^(\d{1,4}|\d{4}-\d{2}-\d{2})$') {
+            throw "${prefix}_MODEL and a pinned ${prefix}_MODEL_VERSION are required; latest is not supported."
+        }
+        $capacity = 0
+        if (-not [int]::TryParse($Settings["${prefix}_CAPACITY"], [ref] $capacity) -or $capacity -lt 1) {
+            throw "${prefix}_CAPACITY must be a positive integer."
+        }
+    }
+    if ($Settings.AZURE_EMBEDDING_DEPLOYMENT -ceq $Settings.AZURE_TEXT_EMBEDDING_DEPLOYMENT) {
+        throw 'AZURE_EMBEDDING_DEPLOYMENT and AZURE_TEXT_EMBEDDING_DEPLOYMENT must differ.'
+    }
+    if ($Settings.AZURE_SEARCH_SKU -cnotin @('basic', 'standard')) {
+        throw 'AZURE_SEARCH_SKU must be basic or standard.'
+    }
+}
+
+function Assert-EmbeddingModelQuota {
+    param(
+        [Parameter(Mandatory)] [hashtable] $Settings,
+        [Parameter(Mandatory)] [object[]] $Models,
+        [Parameter(Mandatory)] [object[]] $Usage,
+        [ValidateSet('AZURE_EMBEDDING', 'AZURE_TEXT_EMBEDDING')] [string] $Prefix = 'AZURE_EMBEDDING'
+    )
+
+    # The one documented Global Standard exception (docs/decisions/0002-knowledge-search.md):
+    # the multimodal embedding model is offered only as Global Standard. The text model stays regional.
+    $skuName = if ($Prefix -ceq 'AZURE_EMBEDDING') { 'GlobalStandard' } else { 'Standard' }
+    $matches = @($Models | Where-Object {
+        $_.kind -eq 'AIServices' -and $_.model.name -ceq $Settings["${Prefix}_MODEL"] -and
+        $_.model.version -ceq $Settings["${Prefix}_MODEL_VERSION"]
+    })
+    if ($matches.Count -ne 1) {
+        throw 'Pinned embedding model/version is unavailable or ambiguous in the selected region.'
+    }
+    $model = $matches[0].model
+    if ($model.lifecycleStatus -in @('Deprecated', 'Disabled') -or
+        ($model.deprecation.inference -and [DateTimeOffset]::Parse($model.deprecation.inference) -le [DateTimeOffset]::UtcNow)) {
+        throw 'The pinned embedding model is retired or disabled. Obtain approval for a replacement.'
+    }
+    $skus = @($model.skus | Where-Object name -CEQ $skuName)
+    if ($skus.Count -ne 1) {
+        throw "The approved $skuName SKU of $Prefix is unavailable in the selected region; no other SKU is permitted."
+    }
+    $capacity = [int] $Settings["${Prefix}_CAPACITY"]
+    $limits = $skus[0].capacity
+    if (($null -ne $limits.minimum -and $capacity -lt $limits.minimum) -or
+        ($null -ne $limits.maximum -and $capacity -gt $limits.maximum)) {
+        throw 'Requested embedding capacity does not satisfy the advertised model SKU limits.'
+    }
+    $quotas = @($Usage | Where-Object { $_.name.value -ceq $skus[0].usageName })
+    if ($quotas.Count -ne 1 -or $null -eq $quotas[0].limit -or $null -eq $quotas[0].currentValue -or
+        ($quotas[0].limit - $quotas[0].currentValue) -lt $capacity) {
+        throw 'Embedding model quota is missing or insufficient; no automatic quota increase is permitted.'
+    }
+}
