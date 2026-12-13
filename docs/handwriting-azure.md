@@ -18,6 +18,7 @@ defaults to one resource group and monitoring only. Explicit `aiFoundry` and
 |---|---|
 | Foundry | AIServices S0, project, system identities, disabled key authentication |
 | Vision deployment | GPT-4.1 `2025-04-14`, regional Standard, 50 capacity units / 50,000 TPM |
+| Comparison deployments (opt-in, #29) | GPT-6 Astra and GPT-6.1 Sol in the main account; GPT-6.2 Astra and Sol in a second account in `AZURE_VISION_COMPARISON_LOCATION`; US Data Zone Standard, 200 capacity units each |
 | Document Intelligence | Single-service FormRecognizer S0, custom subdomain, Entra-only |
 | Operator RBAC | Account-scoped OpenAI User, project-scoped Azure AI User, DI-scoped Cognitive Services User |
 | Diagnostics | `AllMetrics` only to this environment's existing Log Analytics workspace |
@@ -93,6 +94,24 @@ roles to arbitrary directory users. Preflight reads model SKU metadata from
 `model.skus` and checks actual regional service usage. It never substitutes global
 capacity or requests a quota increase. Generic quota-provider availability is not
 proof that Cognitive Services model quota is available.
+
+## Vision model comparison
+
+The owner decided on 2026-12-12 that accuracy comes first for the vision model: compare the
+strongest vision models Foundry offers now, whatever their region or deployment type. None
+of them is offered as regional Standard in East US 2, so the comparison is a separate opt-in,
+`AZURE_VISION_COMPARISON=true` (default `false`), and deploys them as
+`AZURE_VISION_COMPARISON_SKU` (`DataZoneStandard`, the default: prompts may be processed
+anywhere in the US data zone, data at rest stays in the account's region; `GlobalStandard`
+is the only other value). GPT-6 Astra and GPT-6.1 Sol go into the main account; GPT-6.2
+Astra and Sol are not offered in East US 2, so a second Foundry account is composed in
+`AZURE_VISION_COMPARISON_LOCATION` (default `eastus`) with the same module: keys disabled, no
+network bypass, the same single-IPv4 firewall, the same operators' roles and metrics only.
+Each comparison deployment gets `AZURE_VISION_COMPARISON_CAPACITY` units (default 200): a
+reasoning request is estimated at about 5,100 tokens, prompt plus its 4,000-token cap, so 30
+requests a minute need about 153,000 tokens a minute. Preflight checks each pinned model,
+version, deployment type, capacity limits and quota in its own region, and substitutes
+nothing. The pinned GPT-4.1 deployment and the default request are unchanged.
 
 Default environment values match the Bicep parameters. Model name/version/capacity
 are configurable but must pass availability, lifecycle and quota gates and the

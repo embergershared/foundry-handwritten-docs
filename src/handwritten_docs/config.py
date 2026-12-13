@@ -57,6 +57,60 @@ RECOGNITION_PROFILES: dict[str, dict[str, Any]] = {
 }
 DEFAULT_RECOGNITION_PROFILE = next(iter(RECOGNITION_PROFILES))
 
+# Named vision models: the deployment that reads each unit and how it is called. Switch with
+# HANDWRITTEN_DOCS_VISION_MODEL to compare runs (docs/handwriting-poc.md, "Vision models
+# compared"). The first one is the default and its request is unchanged. Each entry names the
+# azd outputs holding its endpoint and deployment (infra/main.bicep). Reasoning models take
+# `max_completion_tokens`, which also covers their hidden reasoning tokens, and no temperature;
+# they are called through the v1 API, which carries `reasoning_effort`. Azure counts the output
+# cap in each request's token estimate, so a model's requests per minute and its deployment's
+# capacity are sized together: 30 requests of about 1,100 prompt tokens plus a 4,000-token cap
+# need about 153,000 tokens a minute.
+VISION_MODELS: dict[str, dict[str, Any]] = {
+    "gpt-4.1": {
+        "endpoint_env": "AZURE_OPENAI_ENDPOINT",
+        "deployment_env": "AZURE_VISION_DEPLOYMENT",
+        "openai_api_version": "2024-10-21",
+        "vision_reasoning_effort": None,
+        "vision_max_output_tokens": 400,
+        "vision_requests_per_minute": 30,
+    },
+    "gpt-6-astra": {
+        "endpoint_env": "AZURE_OPENAI_ENDPOINT",
+        "deployment_env": "AZURE_VISION_GPT6_ASTRA_DEPLOYMENT",
+        "openai_api_version": "v1",
+        "vision_reasoning_effort": "medium",
+        "vision_max_output_tokens": 4000,
+        "vision_requests_per_minute": 30,
+    },
+    "gpt-6.1-sol": {
+        "endpoint_env": "AZURE_OPENAI_ENDPOINT",
+        "deployment_env": "AZURE_VISION_GPT61_SOL_DEPLOYMENT",
+        "openai_api_version": "v1",
+        "vision_reasoning_effort": "medium",
+        "vision_max_output_tokens": 4000,
+        "vision_requests_per_minute": 30,
+    },
+    # Not offered in the main region: a second Foundry account (infra/main.bicep, compare).
+    "gpt-6.2-astra": {
+        "endpoint_env": "AZURE_VISION_COMPARE_OPENAI_ENDPOINT",
+        "deployment_env": "AZURE_VISION_GPT62_ASTRA_DEPLOYMENT",
+        "openai_api_version": "v1",
+        "vision_reasoning_effort": "medium",
+        "vision_max_output_tokens": 4000,
+        "vision_requests_per_minute": 30,
+    },
+    "gpt-6.2-sol": {
+        "endpoint_env": "AZURE_VISION_COMPARE_OPENAI_ENDPOINT",
+        "deployment_env": "AZURE_VISION_GPT62_SOL_DEPLOYMENT",
+        "openai_api_version": "v1",
+        "vision_reasoning_effort": "medium",
+        "vision_max_output_tokens": 4000,
+        "vision_requests_per_minute": 30,
+    },
+}
+DEFAULT_VISION_MODEL = next(iter(VISION_MODELS))
+
 
 class ServiceSettings(BaseModel):
     """Live recognition targets. Kept out of Settings so analysis digests do not change."""
@@ -66,7 +120,10 @@ class ServiceSettings(BaseModel):
     di_endpoint: str = Field(min_length=1)
     openai_endpoint: str = Field(min_length=1)
     vision_deployment: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-    openai_api_version: str = "2024-10-21"
+    # Filled from VISION_MODELS; "v1" is the versionless v1 API.
+    vision_model: str = DEFAULT_VISION_MODEL
+    openai_api_version: str = Field(min_length=1)
+    vision_reasoning_effort: Literal["none", "low", "medium", "high", "xhigh"] | None
     # The vision pass reads every unit (a DI line, or ink DI did not read) in its
     # own request: a full-width row band, `band_margin_points` above and below the unit, with
     # the unit marked by a red rectangle `target_padding_points` outside its ink.
@@ -74,11 +131,11 @@ class ServiceSettings(BaseModel):
     band_margin_points: float = Field(default=12, ge=0, le=72)
     target_padding_points: float = Field(default=2, ge=0, le=12)
     target_line_points: float = Field(default=1, gt=0, le=4)
-    # Pacing for the deployment's limits (50 capacity units: 50 requests and 50,000 tokens a
-    # minute). Azure counts `max_tokens` in each request's token estimate, and one request is
-    # about 1,500 estimated tokens, so tokens bind first: 30 a minute stays under both.
-    vision_requests_per_minute: int = Field(default=30, ge=1, le=10_000)
-    vision_max_output_tokens: int = Field(default=400, ge=50, le=4000)
+    # Pacing for the deployment's limits, filled from VISION_MODELS (GPT-4.1 at 50 capacity
+    # units: 50 requests and 50,000 tokens a minute; Azure counts the output cap in each
+    # request's token estimate, about 1,500 tokens, so 30 a minute stays under both).
+    vision_requests_per_minute: int = Field(ge=1, le=10_000)
+    vision_max_output_tokens: int = Field(ge=50, le=32_000)
     # A 429 was not processed, so resending it is safe; bounded, and logged on every wait.
     vision_rate_limit_retries: int = Field(default=4, ge=0, le=10)
     vision_rate_limit_max_wait_seconds: float = Field(default=60, gt=0, le=600)
@@ -91,36 +148,54 @@ class ServiceSettings(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def apply_profile(cls, data: Any) -> Any:
-        """Fill the render dpi and DI add-ons from the named profile."""
+        """Fill the render dpi, DI add-ons and vision request from the named profile and model."""
         if isinstance(data, dict):
             profile = data.get("recognition_profile", DEFAULT_RECOGNITION_PROFILE)
             if profile not in RECOGNITION_PROFILES:
                 raise ValueError(
                     "unknown recognition profile; use one of: " + ", ".join(RECOGNITION_PROFILES)
                 )
-            data = RECOGNITION_PROFILES[profile] | data
+            model = data.get("vision_model", DEFAULT_VISION_MODEL)
+            if model not in VISION_MODELS:
+                raise ValueError("unknown vision model; use one of: " + ", ".join(VISION_MODELS))
+            request = {
+                key: value
+                for key, value in VISION_MODELS[model].items()
+                if key not in ("endpoint_env", "deployment_env")
+            }
+            data = RECOGNITION_PROFILES[profile] | request | data
         return data
 
 
-# The azd environment exposes these names as provisioning outputs.
+# The azd environment exposes these names as provisioning outputs; the vision endpoint and
+# deployment are read from the outputs the selected vision model names (VISION_MODELS).
 SERVICE_ENVIRONMENT = {
     "tenant_id": "AZURE_TENANT_ID",
     "di_endpoint": "AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT",
-    "openai_endpoint": "AZURE_OPENAI_ENDPOINT",
-    "vision_deployment": "AZURE_VISION_DEPLOYMENT",
 }
 # Optional recognition tuning; unset keeps the ServiceSettings defaults.
-SERVICE_OPTIONS = {"recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE"}
+SERVICE_OPTIONS = {
+    "recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE",
+    "vision_model": "HANDWRITTEN_DOCS_VISION_MODEL",
+}
 
 
 def load_service_settings() -> ServiceSettings:
     """Read live targets from the environment only; never from files or the command line."""
-    missing = [
-        name for name in SERVICE_ENVIRONMENT.values() if not os.environ.get(name, "").strip()
-    ]
+    options = {
+        key: value
+        for key, name in SERVICE_OPTIONS.items()
+        if (value := os.environ.get(name, "").strip())
+    }
+    model = options.get("vision_model", DEFAULT_VISION_MODEL)
+    if model not in VISION_MODELS:
+        raise ValueError("unknown vision model; use one of: " + ", ".join(VISION_MODELS))
+    targets = SERVICE_ENVIRONMENT | {
+        "openai_endpoint": VISION_MODELS[model]["endpoint_env"],
+        "vision_deployment": VISION_MODELS[model]["deployment_env"],
+    }
+    missing = [name for name in targets.values() if not os.environ.get(name, "").strip()]
     if missing:
         raise ValueError("missing live recognition settings: " + ", ".join(missing))
-    values: dict = {key: os.environ[name].strip() for key, name in SERVICE_ENVIRONMENT.items()}
-    if profile := os.environ.get(SERVICE_OPTIONS["recognition_profile"], "").strip():
-        values["recognition_profile"] = profile
-    return ServiceSettings(**values)
+    values: dict = {key: os.environ[name].strip() for key, name in targets.items()}
+    return ServiceSettings(**values, **options)

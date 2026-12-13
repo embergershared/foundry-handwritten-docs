@@ -259,6 +259,27 @@ $env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE = '300dpi-ocrhighres'
 Remove-Item Env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE
 ```
 
+The model that reads each unit is also named, chosen with the optional
+`HANDWRITTEN_DOCS_VISION_MODEL` variable (`VISION_MODELS` in `config.py`). The default,
+`gpt-4.1`, sends the same request as before. The others are comparison models (#29), only
+deployed when the environment opts in with `AZURE_VISION_COMPARISON=true` (see
+[handwriting-azure.md](handwriting-azure.md#vision-model-comparison)):
+
+| Vision model | Endpoint and deployment (azd outputs) | Request |
+|---|---|---|
+| `gpt-4.1` (default) | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_DEPLOYMENT` | API `2024-10-21`, temperature 0, `max_tokens` 400 |
+| `gpt-6-astra` | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT6_ASTRA_DEPLOYMENT` | v1 API, reasoning effort medium, `max_completion_tokens` 4,000 |
+| `gpt-6.1-sol` | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT61_SOL_DEPLOYMENT` | as above |
+| `gpt-6.2-astra` | `AZURE_VISION_COMPARE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT62_ASTRA_DEPLOYMENT` | as above |
+| `gpt-6.2-sol` | `AZURE_VISION_COMPARE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT62_SOL_DEPLOYMENT` | as above |
+
+Reasoning models take no temperature and count their hidden reasoning against
+`max_completion_tokens`; an answer cut short is refused, never cached. The model's name,
+deployment, API version and reasoning effort are part of the page cache key and recorded in
+`provenance.vision`, so a folder holding another model's readings is refused. The prompt,
+units and bands stay the same across models, so only the model changes. The two GPT-6.2
+models live in a second Foundry account: their approval file names that account's endpoint.
+
 Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and OpenAI API
 `2024-10-21` with `max_retries=0`. The stage opens and closes them itself. The vision model
 answers in a strict structured-output schema that holds only what it can know; the box,
@@ -384,6 +405,12 @@ vision deployment needs more than 10 capacity units). DI found 172 handwritten w
 the vision model returned only 30 words in 12 short proposals, none agreeing with DI, so
 every word stayed pending review. That single request is replaced by the per-unit pass
 above (`literal-v4`); service-side retention remains unverified.
+
+#### Vision models compared
+
+Not measured yet: the comparison deployments are not provisioned. Each candidate is first run
+on one profile against the same page and reference, then the best on both; the default changes
+only on measured evidence, and a gap of a few rows on one page is within noise.
 
 ## Validation and empirical limitations
 

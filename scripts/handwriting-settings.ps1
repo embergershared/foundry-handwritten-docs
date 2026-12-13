@@ -27,6 +27,10 @@ function Get-HandwritingDeploymentSettings {
         AZURE_VISION_MODEL = 'gpt-4.1'
         AZURE_VISION_MODEL_VERSION = '2025-04-14'
         AZURE_VISION_CAPACITY = '50'
+        AZURE_VISION_COMPARISON = 'false'
+        AZURE_VISION_COMPARISON_SKU = 'DataZoneStandard'
+        AZURE_VISION_COMPARISON_CAPACITY = '200'
+        AZURE_VISION_COMPARISON_LOCATION = 'eastus'
     }
     $settings = @{}
     foreach ($name in $defaults.Keys) {
@@ -60,6 +64,82 @@ function Assert-HandwritingDeploymentSettings {
     $capacity = 0
     if (-not [int]::TryParse($Settings.AZURE_VISION_CAPACITY, [ref] $capacity) -or $capacity -lt 1) {
         throw 'AZURE_VISION_CAPACITY must be a positive integer.'
+    }
+    if ($Settings.AZURE_VISION_COMPARISON -cnotin @('true', 'false')) {
+        throw 'AZURE_VISION_COMPARISON must be true or false.'
+    }
+    if ($Settings.AZURE_VISION_COMPARISON_SKU -cnotin @('DataZoneStandard', 'GlobalStandard')) {
+        throw 'AZURE_VISION_COMPARISON_SKU must be DataZoneStandard or GlobalStandard.'
+    }
+    if (-not [int]::TryParse($Settings.AZURE_VISION_COMPARISON_CAPACITY, [ref] $capacity) -or $capacity -lt 1) {
+        throw 'AZURE_VISION_COMPARISON_CAPACITY must be a positive integer.'
+    }
+    if ($Settings.AZURE_VISION_COMPARISON_LOCATION -cnotmatch '^[a-z][a-z0-9]+$') {
+        throw 'AZURE_VISION_COMPARISON_LOCATION must be an Azure region name.'
+    }
+}
+
+# Comparison models (#29), pinned as in infra/main.bicep; Region is 'main' (the deployment
+# region) or 'compare' (AZURE_VISION_COMPARISON_LOCATION, for models the main region lacks).
+$HandwritingComparisonModels = @(
+    @{ Name = 'gpt-6-astra'; Version = '2026-09-03'; Region = 'main' }
+    @{ Name = 'gpt-6.1-sol'; Version = '2026-09-29'; Region = 'main' }
+    @{ Name = 'gpt-6.2-astra'; Version = '2026-11-17'; Region = 'compare' }
+    @{ Name = 'gpt-6.2-sol'; Version = '2026-11-17'; Region = 'compare' }
+)
+
+function Assert-ModelDeploymentAvailable {
+    param(
+        [Parameter(Mandatory)] [object[]] $Models,
+        [Parameter(Mandatory)] [object[]] $Usage,
+        [Parameter(Mandatory)] [string] $Name,
+        [Parameter(Mandatory)] [string] $Version,
+        [Parameter(Mandatory)] [string] $Sku,
+        [Parameter(Mandatory)] [int] $Capacity
+    )
+
+    $matches = @($Models | Where-Object {
+        $_.kind -eq 'AIServices' -and $_.model.name -ceq $Name -and $_.model.version -ceq $Version
+    })
+    if ($matches.Count -ne 1) {
+        throw "Model $Name $Version is unavailable or ambiguous in its region."
+    }
+    $model = $matches[0].model
+    if ($model.lifecycleStatus -in @('Deprecated', 'Disabled') -or
+        ($model.deprecation.inference -and [DateTimeOffset]::Parse($model.deprecation.inference) -le [DateTimeOffset]::UtcNow)) {
+        throw "Model $Name is retired or disabled. Obtain approval for a replacement."
+    }
+    $skus = @($model.skus | Where-Object name -CEQ $Sku)
+    if ($skus.Count -ne 1) {
+        throw "Model $Name is not offered as $Sku in its region; no other deployment type is substituted."
+    }
+    $limits = $skus[0].capacity
+    if (($null -ne $limits.minimum -and $Capacity -lt $limits.minimum) -or
+        ($null -ne $limits.maximum -and $Capacity -gt $limits.maximum) -or
+        ($null -ne $limits.step -and $limits.step -gt 0 -and
+            (($Capacity - [int] $limits.minimum) % $limits.step) -ne 0)) {
+        throw "Requested capacity for $Name does not satisfy the advertised SKU limits."
+    }
+    $quotas = @($Usage | Where-Object { $_.name.value -ceq $skus[0].usageName })
+    if ($quotas.Count -ne 1 -or $null -eq $quotas[0].limit -or $null -eq $quotas[0].currentValue -or
+        ($quotas[0].limit - $quotas[0].currentValue) -lt $Capacity) {
+        throw "Quota for $Name is missing or insufficient; no automatic quota increase is permitted."
+    }
+}
+
+function Assert-HandwritingComparisonQuota {
+    param(
+        [Parameter(Mandatory)] [hashtable] $Settings,
+        [Parameter(Mandatory)] [object[]] $MainModels,
+        [Parameter(Mandatory)] [object[]] $MainUsage,
+        [Parameter(Mandatory)] [object[]] $CompareModels,
+        [Parameter(Mandatory)] [object[]] $CompareUsage
+    )
+
+    foreach ($entry in $HandwritingComparisonModels) {
+        $models, $usage = if ($entry.Region -eq 'main') { $MainModels, $MainUsage } else { $CompareModels, $CompareUsage }
+        Assert-ModelDeploymentAvailable -Models $models -Usage $usage -Name $entry.Name -Version $entry.Version `
+            -Sku $Settings.AZURE_VISION_COMPARISON_SKU -Capacity ([int] $Settings.AZURE_VISION_COMPARISON_CAPACITY)
     }
 }
 

@@ -86,6 +86,51 @@ Test-Case 'Model discovery uses nested SKU metadata and real regional quota' {
         -Message 'A retired model cannot be deployed.'
 }
 
+function New-TestComparisonEvidence {
+    param([string] $Sku = 'DataZoneStandard', [int] $Free = 333)
+    $models = foreach ($entry in $HandwritingComparisonModels) {
+        [pscustomobject] @{
+            kind = 'AIServices'
+            model = [pscustomobject] @{
+                name = $entry.Name; version = $entry.Version; lifecycleStatus = 'GenerallyAvailable'
+                deprecation = [pscustomobject] @{ inference = $null }
+                skus = @([pscustomobject] @{
+                    name = $Sku; usageName = "OpenAI.$Sku.$($entry.Name)"
+                    capacity = [pscustomobject] @{ minimum = 1; maximum = 1000; step = 1 }
+                })
+            }
+        }
+    }
+    $usage = foreach ($entry in $HandwritingComparisonModels) {
+        [pscustomobject] @{ name = [pscustomobject] @{ value = "OpenAI.$Sku.$($entry.Name)" }; limit = $Free; currentValue = 0 }
+    }
+    return @{ MainModels = @($models); MainUsage = @($usage); CompareModels = @($models); CompareUsage = @($usage) }
+}
+
+Test-Case 'Comparison models need their pinned version, deployment type and quota' {
+    $settings = New-TestAiSettings
+    Assert-HandwritingDeploymentSettings -Settings $settings -AssignRoles $true -OperatorCount 1
+    $evidence = New-TestComparisonEvidence
+    Assert-HandwritingComparisonQuota -Settings $settings @evidence
+    $evidence = New-TestComparisonEvidence -Free 100
+    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
+        -Message 'Insufficient comparison quota must stop deployment.'
+    $evidence = New-TestComparisonEvidence -Sku 'GlobalStandard'
+    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
+        -Message 'Another deployment type is never substituted for the configured one.'
+    $settings.AZURE_VISION_COMPARISON_SKU = 'ProvisionedManaged'
+    Assert-Throws -Action { Assert-HandwritingDeploymentSettings -Settings $settings -AssignRoles $true -OperatorCount 1 } `
+        -Message 'Only the two pay-per-token deployment types are allowed.'
+}
+
+Test-Case 'Comparison models in preflight match the pinned Bicep deployments' {
+    $bicep = Get-Content -Raw (Get-RepoPath 'infra/main.bicep')
+    foreach ($entry in $HandwritingComparisonModels) {
+        $pattern = "model: '$([regex]::Escape($entry.Name))'\s+version: '$($entry.Version)'"
+        Assert-True -Condition ($bicep -match $pattern) -Message "$($entry.Name) must be pinned the same in Bicep."
+    }
+}
+
 Test-Case 'Both recognition modules disable keys and all network bypasses' {
     foreach ($moduleName in @('ai-foundry', 'document-intelligence')) {
         $template = Get-CompiledTemplate -BicepPath (Get-RepoPath "infra/modules/$moduleName/main.bicep")
@@ -130,6 +175,11 @@ Test-Case 'Recognition services remain opt-in in every existing profile' {
     $flags = Get-ProfileFeatureFlags -Template $template -ProfileName core -Overrides @{ aiFoundry = $true; documentIntelligence = $true }
     Assert-Equal -Actual $flags.deployAiFoundry -Expected $true -Message 'Explicit Foundry opt-in.'
     Assert-Equal -Actual $flags.deployDocumentIntelligence -Expected $true -Message 'Explicit DI opt-in.'
+    Assert-Equal -Actual $flags.deployVisionComparison -Expected $false -Message 'The model comparison is its own opt-in.'
+    $flags = Get-ProfileFeatureFlags -Template $template -ProfileName core -Overrides @{ aiFoundry = $true } -VisionComparison $true
+    Assert-Equal -Actual $flags.deployVisionComparison -Expected $true -Message 'Explicit comparison opt-in.'
+    $flags = Get-ProfileFeatureFlags -Template $template -ProfileName core -VisionComparison $true
+    Assert-Equal -Actual $flags.deployVisionComparison -Expected $false -Message 'No comparison without Foundry.'
     $composition = Get-Content -Raw (Get-RepoPath 'infra/main.bicep')
     Assert-Match -Actual $composition -Pattern "sku: 'Standard'" -Message 'Composition never defaults to a global deployment.'
 }

@@ -94,6 +94,9 @@ do not rewrite history.
   for these two AI services only; it is not permission for unrestricted access.
 - Proposed: regional Standard rather than GlobalStandard/DataZoneStandard to keep
   inference processing regional; pay-per-token rather than reserved provisioned units.
+- 2026-12-12, owner: for the vision model comparison (#29), accuracy comes first, whatever
+  the region or deployment type. The comparison models are deployed as US Data Zone
+  Standard, opt-in only (`AZURE_VISION_COMPARISON`); the pinned GPT-4.1 stays regional.
 - Proposed: GPT-4.1 provides a pinned vision/structured-output baseline compatible
   with the existing adapter. The live catalog marks it Legacy and lists inference
   retirement on 2027-04-14. This is a short-lived PoC, not a production model commitment;

@@ -68,7 +68,12 @@ def test_ambiguous_di_post_never_silently_submitted_twice(tmp_path: Path) -> Non
     assert client.begin_analyze_document.call_count == 1
 
 
-def vision(parse: AsyncMock, sleep: AsyncMock | None = None, retries: int = 2) -> FoundryVision:
+def vision(
+    parse: AsyncMock,
+    sleep: AsyncMock | None = None,
+    retries: int = 2,
+    reasoning_effort: str | None = None,
+) -> FoundryVision:
     client = SimpleNamespace(
         beta=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(parse=parse)))
     )
@@ -83,6 +88,7 @@ def vision(parse: AsyncMock, sleep: AsyncMock | None = None, retries: int = 2) -
         rate_limit_retries=retries,
         rate_limit_max_wait=60,
         sleep=sleep or AsyncMock(),
+        reasoning_effort=reasoning_effort,
     )
 
 
@@ -123,6 +129,15 @@ def test_vision_reads_one_unit_with_a_bounded_answer() -> None:
     assert payload["messages"][1]["content"][1]["image_url"]["detail"] == "high"
     assert payload["response_format"] is UnitResponse
     assert payload["temperature"] == 0 and payload["max_tokens"] == 400
+    assert "reasoning_effort" not in payload and "max_completion_tokens" not in payload
+
+
+def test_a_reasoning_model_gets_its_effort_and_a_completion_cap_and_no_temperature() -> None:
+    parse = AsyncMock(return_value=answer())
+    asyncio.run(vision(parse, reasoning_effort="medium").read("L001", b"band"))
+    payload = parse.call_args.kwargs
+    assert payload["reasoning_effort"] == "medium" and payload["max_completion_tokens"] == 400
+    assert "temperature" not in payload and "max_tokens" not in payload
 
 
 def test_an_empty_answer_counts_as_read() -> None:
