@@ -296,6 +296,8 @@ def test_the_default_profile_is_144_dpi_without_add_ons(demo: tuple, tmp_path: P
         "profile": "144dpi",
         "render_dpi": 144,
         "di_features": [],
+        "page_profiles": False,
+        "profile_version": None,
     }
 
 
@@ -309,6 +311,8 @@ def test_high_resolution_profile_reaches_the_services(demo: tuple, tmp_path: Pat
         "profile": "300dpi-ocrhighres",
         "render_dpi": 300,
         "di_features": ["ocrHighResolution"],
+        "page_profiles": False,
+        "profile_version": None,
     }
     # The analysis raster keeps its own dpi; DI coordinates scale by page size, and the
     # missed-ink spot found at 300 dpi still matches the one found at 144.
@@ -495,6 +499,16 @@ def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv(variable, "600dpi")
     with pytest.raises(ValueError, match="144dpi, 300dpi-ocrhighres"):
         load_service_settings()
+    monkeypatch.delenv(variable)
+    switch = SERVICE_OPTIONS["page_profiles"]
+    assert load_service_settings().page_profiles is False
+    monkeypatch.setenv(switch, " ON ")
+    assert load_service_settings().page_profiles is True
+    monkeypatch.setenv(switch, "off")
+    assert load_service_settings().page_profiles is False
+    monkeypatch.setenv(switch, "yes")
+    with pytest.raises(ValueError, match="on or off"):
+        load_service_settings()
 
 
 def test_main_writes_evidence_and_logs_failures_without_details(
@@ -571,3 +585,82 @@ def test_open_clients_builds_entra_clients_without_any_request() -> None:
         return openai_client
 
     assert asyncio.run(build()).is_closed()
+
+
+def table_of_contents(fakes: Fakes) -> None:
+    """Make the fake DI page a synthetic table of contents: the first line becomes its title,
+    and a table puts L002 in the DESCRIPTION column and L003 in the PAGE column."""
+    poller = fakes.di.begin_analyze_document.return_value
+    raw = poller.result.return_value.as_dict()
+    lines = raw["pages"][0]["lines"]
+    lines[0]["content"] = "Table of contents"
+
+    def cell(row: int, column: int, line: dict | None, name: str = "") -> dict:
+        source = line or lines[1]
+        return {
+            "rowIndex": row,
+            "columnIndex": column,
+            "content": line["content"] if line else name,
+            "kind": "content" if line else "columnHeader",
+            "spans": line["spans"] if line else [],
+            "boundingRegions": [{"pageNumber": 1, "polygon": source["polygon"]}],
+        }
+
+    start = lines[1]["spans"][0]["offset"]
+    end = lines[2]["spans"][0]["offset"] + lines[2]["spans"][0]["length"]
+    raw["tables"] = [
+        {
+            "rowCount": 2,
+            "columnCount": 2,
+            "spans": [{"offset": start, "length": end - start}],
+            "cells": [
+                cell(0, 0, None, "DESCRIPTION"),
+                cell(0, 1, None, "PAGE"),
+                cell(1, 0, lines[1]),
+                cell(1, 1, lines[2]),
+            ],
+        }
+    ]
+    poller.result.return_value = SimpleNamespace(as_dict=lambda: copy.deepcopy(raw))
+
+
+def contexts(fakes: Fakes) -> dict[str, str]:
+    return {
+        unit_of(call): part["text"]
+        for call in fakes.parse.call_args_list
+        for part in call.kwargs["messages"][1]["content"][1:]
+        if part["type"] == "text"
+    }
+
+
+def test_page_profiles_tell_table_units_their_column(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    table_of_contents(fakes)
+    service = ServiceSettings(**TARGETS, page_profiles=True)
+    evidence = run(source, tmp_path / "on", fakes, service=service)
+    found = contexts(fakes)
+    assert set(found) == {"L002", "L003"}
+    assert "DESCRIPTION column" in found["L002"] and "PAGE column" in found["L003"]
+    assert evidence["provenance"]["recognition"]["page_profiles"] is True
+    assert evidence["pages"][0]["vision"]["usage"]["context_units"] == 2
+    analysis = analyze(source, tmp_path / "on" / "evidence.json", tmp_path / "a", "1", Settings())
+    assert analysis.pages[0].layout["page_type"] == "table_of_contents"
+
+
+def test_page_profiles_off_sends_no_context(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    table_of_contents(fakes)
+    evidence = run(source, tmp_path / "off", fakes)
+    assert contexts(fakes) == {}
+    assert evidence["provenance"]["recognition"]["page_profiles"] is False
+    assert evidence["pages"][0]["vision"]["usage"]["context_units"] == 0
+
+
+def test_switching_page_profiles_never_reuses_a_result(demo: tuple, tmp_path: Path) -> None:
+    source, fakes = demo
+    table_of_contents(fakes)
+    run(source, tmp_path / "run", fakes)
+    with pytest.raises(ValueError, match="another request"):
+        run(
+            source, tmp_path / "run", fakes, service=ServiceSettings(**TARGETS, page_profiles=True)
+        )

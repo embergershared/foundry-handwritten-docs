@@ -90,6 +90,9 @@ class ServiceSettings(BaseModel):
     recognition_profile: str = DEFAULT_RECOGNITION_PROFILE
     render_dpi: int = Field(ge=72, le=300)
     di_features: tuple[Literal["ocrHighResolution", "formulas"], ...]
+    # Page-type profiles (layout.py): a unit in a known page layout (a table of contents) gets a
+    # context line saying which column it is in. Off until measured on the measured page (#36).
+    page_profiles: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -113,7 +116,10 @@ SERVICE_ENVIRONMENT = {
     "vision_deployment": "AZURE_VISION_DEPLOYMENT",
 }
 # Optional recognition tuning; unset keeps the ServiceSettings defaults.
-SERVICE_OPTIONS = {"recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE"}
+SERVICE_OPTIONS = {
+    "recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE",
+    "page_profiles": "HANDWRITTEN_DOCS_PAGE_PROFILES",
+}
 
 
 def load_service_settings() -> ServiceSettings:
@@ -126,4 +132,8 @@ def load_service_settings() -> ServiceSettings:
     values: dict = {key: os.environ[name].strip() for key, name in SERVICE_ENVIRONMENT.items()}
     if profile := os.environ.get(SERVICE_OPTIONS["recognition_profile"], "").strip():
         values["recognition_profile"] = profile
+    if switch := os.environ.get(SERVICE_OPTIONS["page_profiles"], "").strip().lower():
+        if switch not in ("on", "off"):
+            raise ValueError(SERVICE_OPTIONS["page_profiles"] + " must be on or off")
+        values["page_profiles"] = switch == "on"
     return ServiceSettings(**values)

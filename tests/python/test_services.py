@@ -167,3 +167,19 @@ def test_rate_limit_retries_are_bounded() -> None:
         asyncio.run(vision(parse, sleep, retries=2).read("L001", b"band"))
     assert parse.call_count == 3
     assert [c.args[0] for c in sleep.await_args_list] == [2.0, 4.0]
+
+
+def test_a_page_profile_hint_is_one_more_text_part_and_none_leaves_the_request_unchanged() -> None:
+    plain = AsyncMock(return_value=answer())
+    asyncio.run(vision(plain).read("L001", b"band"))
+    assert [part["type"] for part in plain.call_args.kwargs["messages"][1]["content"]] == [
+        "text",
+        "image_url",
+    ]
+    hinted = AsyncMock(return_value=answer())
+    asyncio.run(vision(hinted).read("L001", b"band", "synthetic column context"))
+    content = hinted.call_args.kwargs["messages"][1]["content"]
+    assert content[0]["text"] == "unit_id: L001"
+    assert content[1] == {"type": "text", "text": "context: synthetic column context"}
+    assert content[2]["type"] == "image_url"
+    assert hinted.call_args.kwargs["messages"][0] == plain.call_args.kwargs["messages"][0]
