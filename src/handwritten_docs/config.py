@@ -59,7 +59,7 @@ DEFAULT_RECOGNITION_PROFILE = next(iter(RECOGNITION_PROFILES))
 
 # Named vision models: the deployment that reads each unit and how it is called. Switch with
 # HANDWRITTEN_DOCS_VISION_MODEL to compare runs (docs/handwriting-poc.md, "Vision models
-# compared"). The first one is the default and its request is unchanged. Each entry names the
+# compared"). The first one is the default. Each entry names the
 # azd outputs holding its endpoint and deployment (infra/main.bicep). Reasoning models take
 # `max_completion_tokens`, which also covers their hidden reasoning tokens, and no temperature;
 # they are called through the v1 API, which carries `reasoning_effort`. Azure counts the output
@@ -67,6 +67,17 @@ DEFAULT_RECOGNITION_PROFILE = next(iter(RECOGNITION_PROFILES))
 # capacity are sized together: 30 requests of about 1,100 prompt tokens plus a 4,000-token cap
 # need about 153,000 tokens a minute.
 VISION_MODELS: dict[str, dict[str, Any]] = {
+    # The default since #29: the most accurate on the measured page (docs/handwriting-poc.md).
+    # GPT-6.2 is not offered in the main region, so it lives in a second Foundry account.
+    "gpt-6.2-sol": {
+        "endpoint_env": "AZURE_VISION_COMPARE_OPENAI_ENDPOINT",
+        "deployment_env": "AZURE_VISION_GPT62_SOL_DEPLOYMENT",
+        "openai_api_version": "v1",
+        "vision_reasoning_effort": "medium",
+        "vision_max_output_tokens": 4000,
+        "vision_requests_per_minute": 30,
+    },
+    # The earlier default, regional Standard in the main account.
     "gpt-4.1": {
         "endpoint_env": "AZURE_OPENAI_ENDPOINT",
         "deployment_env": "AZURE_VISION_DEPLOYMENT",
@@ -91,18 +102,9 @@ VISION_MODELS: dict[str, dict[str, Any]] = {
         "vision_max_output_tokens": 4000,
         "vision_requests_per_minute": 30,
     },
-    # Not offered in the main region: a second Foundry account (infra/main.bicep, compare).
     "gpt-6.2-astra": {
         "endpoint_env": "AZURE_VISION_COMPARE_OPENAI_ENDPOINT",
         "deployment_env": "AZURE_VISION_GPT62_ASTRA_DEPLOYMENT",
-        "openai_api_version": "v1",
-        "vision_reasoning_effort": "medium",
-        "vision_max_output_tokens": 4000,
-        "vision_requests_per_minute": 30,
-    },
-    "gpt-6.2-sol": {
-        "endpoint_env": "AZURE_VISION_COMPARE_OPENAI_ENDPOINT",
-        "deployment_env": "AZURE_VISION_GPT62_SOL_DEPLOYMENT",
         "openai_api_version": "v1",
         "vision_reasoning_effort": "medium",
         "vision_max_output_tokens": 4000,
@@ -196,6 +198,10 @@ def load_service_settings() -> ServiceSettings:
     }
     missing = [name for name in targets.values() if not os.environ.get(name, "").strip()]
     if missing:
-        raise ValueError("missing live recognition settings: " + ", ".join(missing))
+        raise ValueError(
+            f"missing live recognition settings for vision model {model}: "
+            + ", ".join(missing)
+            + "; provision it, or name another model in HANDWRITTEN_DOCS_VISION_MODEL"
+        )
     values: dict = {key: os.environ[name].strip() for key, name in targets.items()}
     return ServiceSettings(**values, **options)

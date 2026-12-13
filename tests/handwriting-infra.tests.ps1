@@ -87,8 +87,9 @@ Test-Case 'Model discovery uses nested SKU metadata and real regional quota' {
 }
 
 function New-TestComparisonEvidence {
-    param([string] $Sku = 'DataZoneStandard', [int] $Free = 333)
-    $models = foreach ($entry in $HandwritingComparisonModels) {
+    param([string] $Sku = 'DataZoneStandard', [int] $Free = 333, [switch] $DefaultOnly)
+    $offered = @($HandwritingComparisonModels | Where-Object { $_.Default -or -not $DefaultOnly })
+    $models = foreach ($entry in $offered) {
         [pscustomobject] @{
             kind = 'AIServices'
             model = [pscustomobject] @{
@@ -101,7 +102,7 @@ function New-TestComparisonEvidence {
             }
         }
     }
-    $usage = foreach ($entry in $HandwritingComparisonModels) {
+    $usage = foreach ($entry in $offered) {
         [pscustomobject] @{ name = [pscustomobject] @{ value = "OpenAI.$Sku.$($entry.Name)" }; limit = $Free; currentValue = 0 }
     }
     return @{ MainModels = @($models); MainUsage = @($usage); CompareModels = @($models); CompareUsage = @($usage) }
@@ -121,6 +122,19 @@ Test-Case 'Comparison models need their pinned version, deployment type and quot
     $settings.AZURE_VISION_COMPARISON_SKU = 'ProvisionedManaged'
     Assert-Throws -Action { Assert-HandwritingDeploymentSettings -Settings $settings -AssignRoles $true -OperatorCount 1 } `
         -Message 'Only the two pay-per-token deployment types are allowed.'
+}
+
+Test-Case 'The default vision model is checked with Foundry, the comparison models only on opt-in' {
+    $settings = New-TestAiSettings
+    $evidence = New-TestComparisonEvidence -DefaultOnly
+    Assert-HandwritingComparisonQuota -Settings $settings @evidence
+    $evidence = New-TestComparisonEvidence -DefaultOnly -Free 100
+    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
+        -Message 'The default model needs its quota even without the comparison.'
+    $settings.AZURE_VISION_COMPARISON = 'true'
+    $evidence = New-TestComparisonEvidence -DefaultOnly
+    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
+        -Message 'The comparison opt-in needs every comparison model.'
 }
 
 Test-Case 'Comparison models in preflight match the pinned Bicep deployments' {

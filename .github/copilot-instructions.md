@@ -245,9 +245,11 @@ evidence provenance; keep them apart from the analysis `Settings.dpi`, which dri
 masks. Add a profile there rather than a new variable. The vision model is named the same
 way (`VISION_MODELS`, chosen with `HANDWRITTEN_DOCS_VISION_MODEL`): each entry names the azd
 outputs holding its endpoint and deployment and how it is called (reasoning models: v1 API,
-`reasoning_effort`, `max_completion_tokens`, no temperature); the default's request does not
-change. Comparison models deploy only with `AZURE_VISION_COMPARISON=true`, as US Data Zone
-Standard by the owner's decision of 2026-12-12; keep their pins identical in
+`reasoning_effort`, `max_completion_tokens`, no temperature). The default is the first
+entry, GPT-6.2 Sol since #29 (measured); its deployment and second account deploy with
+Foundry, and a default deployment must expose its outputs (tests check). The other GPT-6
+models deploy only with `AZURE_VISION_COMPARISON=true`; all are US Data Zone Standard by the
+owner's decision of 2026-12-12; keep their pins identical in
 `infra/main.bicep`, `scripts/handwriting-settings.ps1` and `config.py` (tests check). Ink no DI word
 covers becomes a review item with no text (`ink.py`); it is never filled in.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as

@@ -79,13 +79,14 @@ function Assert-HandwritingDeploymentSettings {
     }
 }
 
-# Comparison models (#29), pinned as in infra/main.bicep; Region is 'main' (the deployment
-# region) or 'compare' (AZURE_VISION_COMPARISON_LOCATION, for models the main region lacks).
+# GPT-6 models (#29), pinned as in infra/main.bicep; Region is 'main' (the deployment region)
+# or 'compare' (AZURE_VISION_COMPARISON_LOCATION, for models the main region lacks). Default
+# marks the default vision model, deployed with Foundry; the others need AZURE_VISION_COMPARISON.
 $HandwritingComparisonModels = @(
-    @{ Name = 'gpt-6-astra'; Version = '2026-09-03'; Region = 'main' }
-    @{ Name = 'gpt-6.1-sol'; Version = '2026-09-29'; Region = 'main' }
-    @{ Name = 'gpt-6.2-astra'; Version = '2026-11-17'; Region = 'compare' }
-    @{ Name = 'gpt-6.2-sol'; Version = '2026-11-17'; Region = 'compare' }
+    @{ Name = 'gpt-6-astra'; Version = '2026-09-03'; Region = 'main'; Default = $false }
+    @{ Name = 'gpt-6.1-sol'; Version = '2026-09-29'; Region = 'main'; Default = $false }
+    @{ Name = 'gpt-6.2-astra'; Version = '2026-11-17'; Region = 'compare'; Default = $false }
+    @{ Name = 'gpt-6.2-sol'; Version = '2026-11-17'; Region = 'compare'; Default = $true }
 )
 
 function Assert-ModelDeploymentAvailable {
@@ -136,7 +137,8 @@ function Assert-HandwritingComparisonQuota {
         [Parameter(Mandatory)] [object[]] $CompareUsage
     )
 
-    foreach ($entry in $HandwritingComparisonModels) {
+    $comparison = $Settings.AZURE_VISION_COMPARISON -ceq 'true'
+    foreach ($entry in @($HandwritingComparisonModels | Where-Object { $_.Default -or $comparison })) {
         $models, $usage = if ($entry.Region -eq 'main') { $MainModels, $MainUsage } else { $CompareModels, $CompareUsage }
         Assert-ModelDeploymentAvailable -Models $models -Usage $usage -Name $entry.Name -Version $entry.Version `
             -Sku $Settings.AZURE_VISION_COMPARISON_SKU -Capacity ([int] $Settings.AZURE_VISION_COMPARISON_CAPACITY)

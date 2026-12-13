@@ -340,17 +340,17 @@ if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence) {
             'cognitiveservices', 'usage', 'list', '--subscription', $subscriptionId, '--location', $location
         ))
         Assert-HandwritingModelQuota -Settings $aiSettings -Models $models -Usage $usage
-        if ($aiSettings.AZURE_VISION_COMPARISON -ceq 'true') {
-            $compareLocation = $aiSettings.AZURE_VISION_COMPARISON_LOCATION
-            $compareModels = @(Invoke-AzJson -Arguments @(
-                'cognitiveservices', 'model', 'list', '--subscription', $subscriptionId, '--location', $compareLocation
-            ))
-            $compareUsage = @(Invoke-AzJson -Arguments @(
-                'cognitiveservices', 'usage', 'list', '--subscription', $subscriptionId, '--location', $compareLocation
-            ))
-            Assert-HandwritingComparisonQuota -Settings $aiSettings -MainModels $models -MainUsage $usage `
-                -CompareModels $compareModels -CompareUsage $compareUsage
-        }
+        # The default vision model (GPT-6.2 Sol) lives in the second region, so it is checked with
+        # Foundry; the comparison models only with AZURE_VISION_COMPARISON.
+        $compareLocation = $aiSettings.AZURE_VISION_COMPARISON_LOCATION
+        $compareModels = @(Invoke-AzJson -Arguments @(
+            'cognitiveservices', 'model', 'list', '--subscription', $subscriptionId, '--location', $compareLocation
+        ))
+        $compareUsage = @(Invoke-AzJson -Arguments @(
+            'cognitiveservices', 'usage', 'list', '--subscription', $subscriptionId, '--location', $compareLocation
+        ))
+        Assert-HandwritingComparisonQuota -Settings $aiSettings -MainModels $models -MainUsage $usage `
+            -CompareModels $compareModels -CompareUsage $compareUsage
     }
     if ($featureSettings.documentIntelligence) {
         $serviceSkus = @(Invoke-AzJson -Arguments @(

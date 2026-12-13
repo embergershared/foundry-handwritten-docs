@@ -97,6 +97,12 @@ do not rewrite history.
 - 2026-12-12, owner: for the vision model comparison (#29), accuracy comes first, whatever
   the region or deployment type. The comparison models are deployed as US Data Zone
   Standard, opt-in only (`AZURE_VISION_COMPARISON`); the pinned GPT-4.1 stays regional.
+- 2026-12-13, owner: GPT-6.2 Sol becomes the default vision model, on page 5 measured with
+  both profiles (70/79 and 67/79 rows against 59/79 and 55/79 for GPT-4.1). Its second
+  Foundry account (East US) and deployment now deploy with Foundry, not only with the
+  comparison opt-in, so the default path processes prompts in the US data zone; GPT-4.1
+  stays deployed, regional, one setting away. One page is a small sample: re-check on more
+  pages.
 - Proposed: GPT-4.1 provides a pinned vision/structured-output baseline compatible
   with the existing adapter. The live catalog marks it Legacy and lists inference
   retirement on 2027-04-14. This is a short-lived PoC, not a production model commitment;

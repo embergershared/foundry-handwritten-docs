@@ -203,7 +203,7 @@ model have different endpoints; each grant must match the configured endpoint ex
     "target_reference": "<where the approval is recorded>",
     "data_permission_reference": "<who allowed this data to be sent>"
   },
-  "vision": { "...": "same fields, with endpoint = <AZURE_OPENAI_ENDPOINT>" }
+  "vision": { "...": "same fields, with endpoint = the vision model's endpoint (default: <AZURE_VISION_COMPARE_OPENAI_ENDPOINT>)" }
 }
 ```
 
@@ -212,8 +212,9 @@ Every grant is checked for every page before any client exists, so a wrong endpo
 source or page fails before anything is billed. Having a sample is not consent.
 
 Settings come only from the environment, read once in `config.py`: `AZURE_TENANT_ID`,
-`AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT`, `AZURE_OPENAI_ENDPOINT` and
-`AZURE_VISION_DEPLOYMENT`, which are the azd environment's provisioning outputs. Sign-in is
+`AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT` and the selected vision model's endpoint and
+deployment (for the default, `AZURE_VISION_COMPARE_OPENAI_ENDPOINT` and
+`AZURE_VISION_GPT62_SOL_DEPLOYMENT`), which are the azd environment's provisioning outputs. Sign-in is
 the Azure CLI's, pinned to that tenant; keys are never used.
 
 What DI and the vision model see is a named profile, chosen with the optional
@@ -240,7 +241,7 @@ model listing call (see [handwriting-azure.md](handwriting-azure.md)).
 Set-Location <repository-root>
 az login --tenant <tenant-id>
 azd env refresh -e <environment>          # pulls the provisioning outputs; changes nothing in Azure
-foreach ($name in 'AZURE_TENANT_ID', 'AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT', 'AZURE_OPENAI_ENDPOINT', 'AZURE_VISION_DEPLOYMENT') {
+foreach ($name in 'AZURE_TENANT_ID', 'AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT', 'AZURE_VISION_COMPARE_OPENAI_ENDPOINT', 'AZURE_VISION_GPT62_SOL_DEPLOYMENT') {
     Set-Item "env:$name" (azd env get-value $name -e <environment>)
 }
 (Get-FileHash local-data\<file>.pdf -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -260,18 +261,22 @@ Remove-Item Env:HANDWRITTEN_DOCS_RECOGNITION_PROFILE
 ```
 
 The model that reads each unit is also named, chosen with the optional
-`HANDWRITTEN_DOCS_VISION_MODEL` variable (`VISION_MODELS` in `config.py`). The default,
-`gpt-4.1`, sends the same request as before. The others are comparison models (#29), only
-deployed when the environment opts in with `AZURE_VISION_COMPARISON=true` (see
-[handwriting-azure.md](handwriting-azure.md#vision-model-comparison)):
+`HANDWRITTEN_DOCS_VISION_MODEL` variable (`VISION_MODELS` in `config.py`). The default is
+`gpt-6.2-sol` since #29, measured the most accurate (see
+[Vision models compared](#vision-models-compared)); `gpt-4.1`, the earlier default, stays
+deployed. The other three are comparison models, only deployed when the environment opts in
+with `AZURE_VISION_COMPARISON=true` (see
+[handwriting-azure.md](handwriting-azure.md#vision-model-comparison)). Using `gpt-4.1` means
+loading `AZURE_OPENAI_ENDPOINT` and `AZURE_VISION_DEPLOYMENT` and naming the main account's
+endpoint in the approval file:
 
 | Vision model | Endpoint and deployment (azd outputs) | Request |
 |---|---|---|
-| `gpt-4.1` (default) | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_DEPLOYMENT` | API `2024-10-21`, temperature 0, `max_tokens` 400 |
-| `gpt-6-astra` | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT6_ASTRA_DEPLOYMENT` | v1 API, reasoning effort medium, `max_completion_tokens` 4,000 |
-| `gpt-6.1-sol` | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT61_SOL_DEPLOYMENT` | as above |
-| `gpt-6.2-astra` | `AZURE_VISION_COMPARE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT62_ASTRA_DEPLOYMENT` | as above |
-| `gpt-6.2-sol` | `AZURE_VISION_COMPARE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT62_SOL_DEPLOYMENT` | as above |
+| `gpt-6.2-sol` (default) | `AZURE_VISION_COMPARE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT62_SOL_DEPLOYMENT` | v1 API, reasoning effort medium, `max_completion_tokens` 4,000 |
+| `gpt-4.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_DEPLOYMENT` | API `2024-10-21`, temperature 0, `max_tokens` 400 |
+| `gpt-6-astra` | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT6_ASTRA_DEPLOYMENT` | as the default |
+| `gpt-6.1-sol` | `AZURE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT61_SOL_DEPLOYMENT` | as the default |
+| `gpt-6.2-astra` | `AZURE_VISION_COMPARE_OPENAI_ENDPOINT`, `AZURE_VISION_GPT62_ASTRA_DEPLOYMENT` | as the default |
 
 Reasoning models take no temperature and count their hidden reasoning against
 `max_completion_tokens`; an answer cut short is refused, never cached. The model's name,
@@ -279,11 +284,13 @@ deployment, API version and reasoning effort are part of the page cache key and 
 `provenance.vision`, so a folder holding another model's readings is refused. The prompt,
 units and bands stay the same across models, so only the model changes. The two GPT-6.2
 models live in a second Foundry account: their approval file names that account's endpoint.
+A missing endpoint or deployment fails before any call, naming the model and the variables.
 
-Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and OpenAI API
-`2024-10-21` with `max_retries=0`. The stage opens and closes them itself. The vision model
-answers in a strict structured-output schema that holds only what it can know; the box,
-word indexes, model name, token usage and prompt version are added in code.
+Clients use DI API `2024-11-30` with no automatic retries (`retry_total=0`) and the model's
+OpenAI API (v1, or `2024-10-21` for GPT-4.1) with `max_retries=0`. The stage opens and
+closes them itself. The vision model answers in a strict structured-output schema that holds
+only what it can know; the box, word indexes, model name, token usage and prompt version are
+added in code.
 
 The vision pass (prompt `literal-v4`):
 
@@ -416,21 +423,23 @@ so its figures differ slightly from the table above). DI reads 60 of 79 rows exa
 
 | Vision model | Vision rows exact | Ignoring case | Vision characters | DI or vision exact | Agree (right) | Vision text on blank rows | Prompt / completion tokens | Seconds |
 |---|---|---|---|---|---|---|---|---|
-| `gpt-4.1` (default) | 59/79 | 64/79 | 77.8% | 69/79 | 51 (50) | 3/5 | 99,876 / 2,978 | 173 |
+| `gpt-4.1` (earlier default) | 59/79 | 64/79 | 77.8% | 69/79 | 51 (50) | 3/5 | 99,876 / 2,978 | 173 |
 | `gpt-6-astra` | 64/79 | 65/79 | 90.1% | 71/79 | 55 (53) | 3/5 | 68,232 / 8,998 | resumed |
 | `gpt-6.2-astra` | 64/79 | 66/79 | 93.8% | 73/79 | 53 (51) | 3/5 | 60,854 / 3,540 | resumed |
-| **`gpt-6.2-sol`** | **70/79** | **70/79** | **98.2%** | **73/79** | **58 (57)** | **1/5** | 60,854 / 4,169 | 180 |
+| **`gpt-6.2-sol`** (default) | **70/79** | **70/79** | **98.2%** | **73/79** | **58 (57)** | **1/5** | 60,854 / 4,169 | 180 |
 | `gpt-6.1-sol` | incomplete | | | | | | | |
 
 - GPT-6.2 Sol reads 11 more rows exactly than GPT-4.1 on the same inputs, keeps letter case
   (no row differs only by case), and writes text on 1 of the 5 blank rows instead of 3. Most
   of its 9 misses are punctuation or spacing (a dash for a dot, `1/2` for `½`, spaces around a
   dash); one is a two-digit number, one a single small letter it left unread.
-- Reasoning models answer a blank margin spot inconsistently now and then (`empty` with text,
-  or no text and not `empty`): the reading is refused, never saved, and a rerun into the same
-  folder resends only the units still missing. GPT-6 Astra and GPT-6.2 Astra completed on
-  the second run; GPT-6.1 Sol answered the first blank spot that way three times in a row and
-  is left incomplete (76 of 82 units).
+- Reasoning models sometimes answer a blank margin spot or a faint line with no text and not
+  `empty`: they see marks they cannot read. These runs refused such answers, so a page
+  stopped, and a rerun into the same folder resent only the missing units: GPT-6 Astra and
+  GPT-6.2 Astra completed on the second run; GPT-6.1 Sol answered the first blank spot that
+  way three times in a row and is left incomplete (76 of 82 units). Such an answer is now
+  recorded as unreadable (see the answer contract above), so a page completes; `empty` with
+  text is still refused.
 - The GPT-6 models need about 40% fewer prompt tokens for the same images; their completions
   include some hidden reasoning (GPT-6 Astra the most). "Resumed" runs were finished in two
   sittings, so their time is not comparable.
@@ -440,7 +449,8 @@ so its figures differ slightly from the table above). DI reads 60 of 79 rows exa
   text on 2 of the 5 blank rows (GPT-4.1: 4) and gave one unreadable reading. Its prompt
   tokens drop to 46,576 for the page (GPT-4.1: 85,936).
 - One page is a small sample, but the gap (11 and 12 rows on the two profiles) is far beyond
-  the few rows of run-to-run noise seen so far.
+  the few rows of run-to-run noise seen so far. On this evidence the owner made GPT-6.2 Sol
+  the default on 2026-12-13; re-check it on more pages with a reference.
 
 Follow-up: Anthropic's models, which Foundry also offers, are worth evaluating the same way,
 but they are not available in the subscription used for this PoC.

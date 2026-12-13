@@ -22,6 +22,7 @@ from openai.lib._parsing._completions import type_to_response_format_param
 from PIL import Image
 
 from handwritten_docs.config import (
+    DEFAULT_VISION_MODEL,
     SERVICE_ENVIRONMENT,
     SERVICE_OPTIONS,
     VISION_MODELS,
@@ -485,13 +486,16 @@ def test_offline_stages_load_no_network_clients() -> None:
     assert result.returncode == 0, result.stdout
 
 
+DEFAULT_TARGETS = VISION_MODELS[DEFAULT_VISION_MODEL]
+
+
 def set_targets(monkeypatch: pytest.MonkeyPatch, deployment: str = "dep") -> None:
     """The default vision model's targets, as the azd environment exposes them."""
     values = {
         "AZURE_TENANT_ID": "t",
         "AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT": DI_ENDPOINT,
-        "AZURE_OPENAI_ENDPOINT": OPENAI_ENDPOINT,
-        "AZURE_VISION_DEPLOYMENT": deployment,
+        DEFAULT_TARGETS["endpoint_env"]: OPENAI_ENDPOINT,
+        DEFAULT_TARGETS["deployment_env"]: deployment,
     }
     for name, value in values.items():
         monkeypatch.setenv(name, value)
@@ -502,12 +506,15 @@ def set_targets(monkeypatch: pytest.MonkeyPatch, deployment: str = "dep") -> Non
 def test_service_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in [
         *SERVICE_ENVIRONMENT.values(),
-        "AZURE_OPENAI_ENDPOINT",
+        DEFAULT_TARGETS["endpoint_env"],
         *SERVICE_OPTIONS.values(),
     ]:
         monkeypatch.delenv(name, raising=False)
-    with pytest.raises(ValueError, match="AZURE_OPENAI_ENDPOINT"):
+    # The message names the model and the way out, never a value.
+    with pytest.raises(ValueError, match=DEFAULT_TARGETS["endpoint_env"]) as missing:
         load_service_settings()
+    assert DEFAULT_VISION_MODEL in str(missing.value)
+    assert "HANDWRITTEN_DOCS_VISION_MODEL" in str(missing.value)
     set_targets(monkeypatch)
     loaded = load_service_settings()
     assert loaded.openai_endpoint == OPENAI_ENDPOINT
@@ -531,25 +538,33 @@ def test_the_vision_model_is_switched_by_name_and_reads_its_own_targets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     set_targets(monkeypatch)
+    for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_VISION_DEPLOYMENT"):
+        monkeypatch.delenv(name, raising=False)
     default = load_service_settings()
-    assert (default.vision_model, default.vision_deployment) == ("gpt-4.1", "dep")
-    assert (default.openai_api_version, default.vision_reasoning_effort) == ("2024-10-21", None)
-    assert (default.vision_max_output_tokens, default.vision_requests_per_minute) == (400, 30)
+    # The default since #29: GPT-6.2 Sol, a reasoning model on the v1 API.
+    assert (default.vision_model, default.vision_deployment) == ("gpt-6.2-sol", "dep")
+    assert (default.openai_endpoint, default.openai_api_version) == (OPENAI_ENDPOINT, "v1")
+    assert default.vision_reasoning_effort == "medium"
+    assert (default.vision_max_output_tokens, default.vision_requests_per_minute) == (4000, 30)
 
     variable = SERVICE_OPTIONS["vision_model"]
-    monkeypatch.setenv(variable, "gpt-6.2-astra")
-    with pytest.raises(ValueError, match="AZURE_VISION_COMPARE_OPENAI_ENDPOINT"):
+    monkeypatch.setenv(variable, "gpt-4.1")
+    with pytest.raises(ValueError, match="AZURE_OPENAI_ENDPOINT"):
         load_service_settings()
-    other = "https://compare.example.invalid/"
-    monkeypatch.setenv("AZURE_VISION_COMPARE_OPENAI_ENDPOINT", other)
-    monkeypatch.setenv("AZURE_VISION_GPT62_ASTRA_DEPLOYMENT", "astra")
+    other = "https://main.example.invalid/"
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", other)
+    monkeypatch.setenv("AZURE_VISION_DEPLOYMENT", "vision")
     loaded = load_service_settings()
-    assert (loaded.openai_endpoint, loaded.vision_deployment) == (other, "astra")
-    assert (loaded.openai_api_version, loaded.vision_reasoning_effort) == ("v1", "medium")
-    assert loaded.vision_max_output_tokens == 4000
+    assert (loaded.openai_endpoint, loaded.vision_deployment) == (other, "vision")
+    assert (loaded.openai_api_version, loaded.vision_reasoning_effort) == ("2024-10-21", None)
+    assert loaded.vision_max_output_tokens == 400
+
+    monkeypatch.setenv(variable, "gpt-6.2-astra")
+    with pytest.raises(ValueError, match="AZURE_VISION_GPT62_ASTRA_DEPLOYMENT"):
+        load_service_settings()
 
     monkeypatch.setenv(variable, "gpt-9")
-    with pytest.raises(ValueError, match="gpt-4.1, gpt-6-astra"):
+    with pytest.raises(ValueError, match="gpt-6.2-sol, gpt-4.1"):
         load_service_settings()
 
 
@@ -558,6 +573,14 @@ def test_every_vision_model_target_is_a_provisioning_output() -> None:
     for model in VISION_MODELS.values():
         for name in (model["endpoint_env"], model["deployment_env"]):
             assert f"output {name} string" in bicep, name
+
+
+def test_the_default_vision_model_deploys_with_foundry_not_the_comparison() -> None:
+    # A default deployment (AZURE_VISION_COMPARISON=false) must still expose the default model.
+    bicep = (Path(__file__).parents[2] / "infra" / "main.bicep").read_text(encoding="utf-8")
+    for name in (DEFAULT_TARGETS["endpoint_env"], DEFAULT_TARGETS["deployment_env"]):
+        line = next(x for x in bicep.splitlines() if x.startswith(f"output {name} string"))
+        assert "= deployAiFoundry ?" in line, name
 
 
 def test_main_writes_evidence_and_logs_failures_without_details(
@@ -582,14 +605,16 @@ def test_main_writes_evidence_and_logs_failures_without_details(
     assert "example.invalid" not in caplog.text and str(source) not in caplog.text
 
     caplog.clear()
-    monkeypatch.delenv("AZURE_OPENAI_ENDPOINT")
+    monkeypatch.delenv(DEFAULT_TARGETS["endpoint_env"])
     with caplog.at_level(logging.ERROR):
         assert main([*bad, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
-    assert "AZURE_OPENAI_ENDPOINT" in caplog.text
+    assert DEFAULT_TARGETS["endpoint_env"] in caplog.text
 
     caplog.clear()
-    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", OPENAI_ENDPOINT)
-    monkeypatch.setenv("AZURE_VISION_DEPLOYMENT", "not a valid name https://leak.example.invalid")
+    monkeypatch.setenv(DEFAULT_TARGETS["endpoint_env"], OPENAI_ENDPOINT)
+    monkeypatch.setenv(
+        DEFAULT_TARGETS["deployment_env"], "not a valid name https://leak.example.invalid"
+    )
     with caplog.at_level(logging.ERROR):
         assert main([*bad, "--authorization", str(approval)], fakes.factory, no_sleep) == 1
     assert "invalid" in caplog.text and "leak.example.invalid" not in caplog.text
@@ -618,14 +643,16 @@ def test_parse_helper_errors_are_known_outcomes_and_clean_exits(
 
 
 def test_open_clients_builds_entra_clients_without_any_request() -> None:
+    dated = ServiceSettings(**TARGETS | {"vision_model": "gpt-4.1"})
+
     async def build() -> Any:
-        async with open_clients(SERVICE, Settings()) as (di_client, openai_client):
+        async with open_clients(dated, Settings()) as (di_client, openai_client):
             assert di_client._config.api_version == "2024-11-30"
             assert di_client._config.retry_policy.total_retries == 0
             transport = type(di_client._client._pipeline._transport).__name__
             assert transport == "AsyncioRequestsTransport"
             assert openai_client.max_retries == 0
-            assert openai_client._api_version == SERVICE.openai_api_version
+            assert openai_client._api_version == dated.openai_api_version
             assert not openai_client.is_closed()
         return openai_client
 
