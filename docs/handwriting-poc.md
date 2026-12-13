@@ -531,14 +531,18 @@ another approved run on the same deployment, stopped after its retries, and was 
 
 - The PAGE column no longer loses rows: single digits stay digits, and a page number with a
   letter is now read right at 144 dpi.
-- At 144 dpi, the default profile, the context gains 6 exact rows and loses none. At 300 dpi it
-  is even on exact rows: two DESCRIPTION rows lost (a symbol dropped from a title in both
-  runs with the context, so likely the wording, and a letter read as a digit) against two
-  gained.
+- At 144 dpi, the default profile, the context gains 6 exact rows and loses none, and every
+  other column rises too. At 300 dpi the result is mixed: even on exact rows (59), one row
+  fewer ignoring case (64 against 65) and two fewer where DI or vision is right (67 against
+  69). Two DESCRIPTION rows are lost there (a symbol dropped from a title in both runs with
+  the context, so reproducible and likely the wording, and a letter read as a digit) against
+  two gained.
 - Fewer wrong readings are left to flag; the two flags on right readings are the same as with
   the first wording (the out-of-order page number, and a REVISION cell).
-- **Page profiles are on by default** (`toc-v2`): the score does not drop in either profile
-  and rises at 144 dpi. One page is a small sample; re-measure on more tables of contents.
+- **Page profiles are on by default** (`toc-v2`): a clear gain at 144 dpi, the default
+  profile, and a mixed result at 300 dpi. One page and one run of each is a small sample (about
+  one row of noise); re-measure on more tables of contents, and with the DESCRIPTION wording,
+  before relying on it at 300 dpi.
 
 
 ## Validation and empirical limitations
