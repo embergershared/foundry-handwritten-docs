@@ -7,3 +7,5 @@ pypdf>=5,<7
 reportlab>=4.3,<5
 Pillow>=11,<13
 numpy>=2.2,<3
+azure-search-documents>=12.1,<13
+httpx>=0.28,<1

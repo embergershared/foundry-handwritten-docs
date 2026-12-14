@@ -56,6 +56,12 @@
   local page, which embeds the question with Cohere V5 itself; the agent never searches crops by
   similarity.
 - `text-embedding-3-large` version 1 lists retirement on 2028-02-09.
+- **Cohere route not verified live:** Microsoft Learn documents Cohere Embed V5 on Foundry only
+  through an alpha client. The index stage (phase 2) calls Cohere's v2 embed API on the account's
+  `/providers/cohere` path with `httpx`, with Cohere's own limits (96 inputs, 20 MB) as settings;
+  the first approved run checks the route and the answer shape.
+- **What "approved" means for the index:** a person's explicit approval with a binding that
+  still matches (phase 2). Export's calibrated automatic path does not count.
 - **Agent identity:** which identity the hosted agent uses to call the knowledge base (the project's
   system identity or the agent's own identity, as the hosted-agent quickstart does) decides who gets
   Search Index Data Reader; phase 3 settles it before any grant is added.

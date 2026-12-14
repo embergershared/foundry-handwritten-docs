@@ -630,6 +630,82 @@ profiles off (these runs predate them), scored against the owner's reference as 
 Follow-up: Anthropic's models, which Foundry also offers, are worth evaluating the same way,
 but they are not available in the subscription used for this PoC.
 
+### Knowledge index (opt-in)
+
+`handwritten_docs.index` puts one analysed PDF's **approved** readings into the Azure AI Search
+index of knowledge search (#46, [ADR 0002](decisions/0002-knowledge-search.md)); it needs the
+`aiSearch` feature provisioned. It runs on the workstation, pushes records and never uses an
+indexer.
+
+What becomes a record (built offline by `corpus.py`, no network):
+
+| Record | Comes from | Text vector | Image vector |
+|---|---|---|---|
+| `handwriting-approved` | a decision with `state` `approved` whose binding still matches, the reviewer's text | yes | yes (the reading's crop, rendered at 300 dpi) |
+| `printed-unreviewed` | DI words labelled printed that no annotation covers, in reading order, cut under 8,000 bytes | yes | no |
+
+On live analyses the vision pass makes every DI line a review item, so in practice almost no
+printed words are left uncovered (none on the six measured pages): the index then holds the
+approved readings only.
+
+- The gate is export's own (`checked_decisions` and `bound_annotations` in `pipeline.py`): same
+  source, settings and analysis, decisions matching every annotation, and each binding recomputed
+  from the rendered mask. A stale approval stops the run. Export's cleanup check and its
+  calibrated automatic path are about replacing pixels, so they do not count here: only a person's
+  approval does. Pending, rejected and blank approved readings are left out, and so are their DI
+  words, so unreviewed handwriting never enters as printed text.
+- Keys are hashes of the source and the annotation ID (or page and chunk), so a rerun overwrites.
+  Each run makes the index hold exactly this document's current records: unchanged records are
+  skipped, new or changed ones embedded and uploaded, and records no longer produced (a reading
+  set back to pending) deleted, only once every upload succeeded and only on the pages this
+  analysis covers, so an analysis of other pages of the same PDF keeps its records.
+- The stage creates or updates the index: `text_vector` (3,072 dimensions) carries Search's native
+  Azure OpenAI vectorizer on the text deployment, called with the Search identity; `image_vector`
+  (2,048, Cohere's largest) has none, so the local page embeds image questions itself.
+- Requests are grouped to each service's documented limit (`IndexSettings` in `config.py`, with
+  links): text embeddings 2,048 inputs and 300,000 tokens (UTF-8 bytes count as an upper bound),
+  Cohere 96 inputs and 20 MB (Cohere's own reference; Microsoft Learn gives none for Foundry),
+  Search 1,000 documents or 16 MB. A 429 is retried a bounded number of times; any other failure,
+  a partial batch, or an answer whose count or size differs from the request stops the run.
+  Each group's vectors are saved under `<output>\index\vectors` as soon as it answers, so a
+  rerun after a failure never pays for them again.
+- Cohere Embed v5 is called through Cohere's v2 embed API on the account's models endpoint
+  (`/providers/cohere/v2/embed`, `input_type` `search_document`), with `httpx` and an Entra
+  token: Microsoft's only client for it is an alpha package. **Not verified against a live
+  service yet**: the route, the response shape and the request limits are checked on the first
+  approved run.
+
+The approval file holds one grant per service, each with the fields recognition uses; the image
+grant must also accept global processing, since Cohere runs as Global Standard:
+
+```json
+{
+  "text_embedding": { "source_sha256": "<sha256 of the PDF>", "endpoint": "<AZURE_OPENAI_ENDPOINT>", "approved_pages": [1], "target_reference": "<...>", "data_permission_reference": "<...>" },
+  "image_embedding": { "...": "same fields, endpoint = <AZURE_AI_MODELS_ENDPOINT>", "global_processing": true },
+  "search": { "...": "same fields, endpoint = <AZURE_SEARCH_ENDPOINT>" }
+}
+```
+
+Every grant is checked for every analysed page before any client exists (the image grant only for
+pages with approved crops). Settings come from the environment, read in `config.py`
+(`load_index_settings`): `AZURE_TENANT_ID`, `AZURE_SEARCH_ENDPOINT`, `AZURE_OPENAI_ENDPOINT`,
+`AZURE_TEXT_EMBEDDING_DEPLOYMENT`, `AZURE_TEXT_EMBEDDING_MODEL`, `AZURE_TEXT_EMBEDDING_MODEL_VERSION`,
+`AZURE_AI_MODELS_ENDPOINT`, `AZURE_EMBEDDING_DEPLOYMENT`, `AZURE_EMBEDDING_MODEL` and
+`AZURE_EMBEDDING_MODEL_VERSION`; the optional `HANDWRITTEN_DOCS_SEARCH_INDEX` names the index
+(default `handwritten-docs`). The run writes `<output>\index\manifest.json` with the counts.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+az login --tenant <tenant-id>
+azd env refresh -e <environment>          # pulls the provisioning outputs; changes nothing in Azure
+foreach ($name in 'AZURE_TENANT_ID', 'AZURE_SEARCH_ENDPOINT', 'AZURE_OPENAI_ENDPOINT', 'AZURE_TEXT_EMBEDDING_DEPLOYMENT', 'AZURE_TEXT_EMBEDDING_MODEL', 'AZURE_TEXT_EMBEDDING_MODEL_VERSION', 'AZURE_AI_MODELS_ENDPOINT', 'AZURE_EMBEDDING_DEPLOYMENT', 'AZURE_EMBEDDING_MODEL', 'AZURE_EMBEDDING_MODEL_VERSION') {
+    Set-Item "env:$name" (azd env get-value $name -e <environment>)
+}
+.venv\Scripts\python -m handwritten_docs.index local-data\<file>.pdf --analysis artifacts\<run>\analysis.json --review artifacts\<run>\review.json --authorization local-data\index-approval.json --output artifacts\<run>
+```
+
 ## Validation and empirical limitations
 
 **PowerShell (workstation), repository root:**
@@ -666,7 +742,7 @@ accuracy claim.
 
 Runtime packages are age-gated and hash-locked from the approved index. Azure SDKs and
 Pydantic use MIT licenses, OpenAI and PDFium bindings use permissive Apache/BSD licensing,
-pypdf/ReportLab/NumPy use BSD-style licenses and Pillow uses HPND. Review each shipped
+pypdf/ReportLab/NumPy/HTTPX use BSD-style licenses and Pillow uses HPND. Review each shipped
 dependency's license notices when distributing an application bundle.
 
 The default is ReportLab's bundled Bitstream Vera TTF, embedded in derived PDFs.
