@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Knowledge index stage (`python -m handwritten_docs.index`, opt-in, live): a document's readings a
+  person approved, whose approval still matches, are embedded (text with `text-embedding-3-large`,
+  crops with `Cohere-Embed-V5-Pro`) and pushed to Azure AI Search, whose index gets the native text
+  vectorizer. It applies export's own review gate, needs one approval grant per service, groups
+  requests to each documented limit and keeps the index in step with the document on rerun. Tested
+  offline only; the Cohere route is not yet verified against a live service (#48).
 - Knowledge search infrastructure, opt-in through the `aiSearch` feature override (it needs
   `aiFoundry`; off in every profile): a Basic Azure AI Search service with keys disabled inside an
   enforced network security perimeter, a regional `text-embedding-3-large` deployment for text

@@ -233,7 +233,7 @@ Live calls happen only in the separate, opt-in `handwritten_docs.recognize` stag
 an approval file with one exact grant per service, reads its targets from environment
 variables in `config.py`, never resends an ambiguous paid request, and writes every page's
 `local_review` unattested. Keep `cli.py` free of any import of `services`, `recognize`,
-`openai` or `azure.identity` (a test checks it). The vision response model must stay
+`index`, `openai`, `httpx`, `azure.identity` or `azure.search` (a test checks it). The vision response model must stay
 valid for strict structured outputs (no free-form dicts, length limits or defaults).
 **The vision pass is a required step:** every unit (`units.py`: each DI line, whatever
 its handwriting label, and each missed-ink spot) is read in its own request, and a page is
@@ -258,7 +258,15 @@ Foundry, and a default deployment must expose its outputs (tests check). The oth
 models deploy only with `AZURE_VISION_COMPARISON=true`; all are US Data Zone Standard by the
 owner's decision of 2026-12-12; keep their pins identical in `infra/main.bicep`,
 `scripts/handwriting-settings.ps1` and `config.py` (tests check). Ink no DI word
-covers becomes a review item with no text (`ink.py`); it is never filled in. The
+covers becomes a review item with no text (`ink.py`); it is never filled in. The knowledge
+index is the separate, opt-in `handwritten_docs.index` stage (#48): records come offline from
+`corpus.py`, through export's own gate (`checked_decisions`, `bound_annotations` in
+`pipeline.py`); only a person's approval (`state` approved, fresh binding) makes a handwriting
+record, and printed DI text never includes handwritten or annotated words. It needs one grant
+per service (the Cohere one accepts global processing), reads `IndexSettings` from the
+environment in `config.py`, groups embeddings and uploads to each documented limit (the
+limits live in `IndexSettings` with their links), retries only a 429, saves each group's
+vectors as soon as it answers, and deletes stale records only on the analysed pages. The
 repeated-word check (`repeats.py`) runs in code, once, after every selected page is analyzed:
 it only adds a reason and alternatives, never changes text, and only offers a spelling both
 readings agree on in another item. Never pass its result, or one reading, to a model request.

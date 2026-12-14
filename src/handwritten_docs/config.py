@@ -1,4 +1,4 @@
-"""One configuration boundary; only the separate recognize stage reads live targets."""
+"""One configuration boundary; only the recognize and index stages read live targets."""
 
 import os
 from pathlib import Path
@@ -226,3 +226,97 @@ def load_service_settings() -> ServiceSettings:
             raise ValueError(SERVICE_OPTIONS["page_profiles"] + " must be on or off")
         values["page_profiles"] = switch == "on"
     return ServiceSettings(**values, **options)
+
+
+class CorpusSettings(BaseModel):
+    """How the offline record builder (corpus.py) cuts approved readings and printed text."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    # Crops for the image vectors are rendered finer than the analysis raster (quality first).
+    crop_dpi: int = Field(default=300, ge=72, le=300)
+    crop_padding_points: float = Field(default=4, ge=0, le=36)
+    # UTF-8 bytes are an upper bound on tokens, so a text under this many bytes stays under
+    # the embeddings' 8,192 tokens per input. Longer printed text is cut into several records;
+    # a longer approved reading stops the run (it is never truncated).
+    max_text_bytes: int = Field(default=8000, ge=100, le=8192)
+
+
+# Request limits, from the services' documentation; a request is cut to whichever comes first.
+# Azure OpenAI embeddings: 2,048 inputs, 8,192 tokens per input and 300,000 tokens per request
+# (https://learn.microsoft.com/azure/ai-foundry/openai/reference#embeddings).
+# Search push: 1,000 documents or 16 MB per batch
+# (https://learn.microsoft.com/azure/search/search-how-to-load-search-index).
+# Cohere Embed v5 (Cohere's own v2 embed reference, https://docs.cohere.com/reference/embed;
+# Microsoft Learn gives none for Foundry): 96 inputs and 20 MB of images per request.
+TextEmbeddingModel = Literal[
+    "text-embedding-3-large", "text-embedding-3-small", "text-embedding-ada-002"
+]
+
+
+class IndexSettings(BaseModel):
+    """Live knowledge-index targets (index.py). Kept out of Settings: analysis digests stay."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    tenant_id: str = Field(min_length=1)
+    search_endpoint: str = Field(min_length=1)
+    index_name: str = Field(default="handwritten-docs", pattern=r"^[a-z0-9][a-z0-9-]{1,127}$")
+    openai_endpoint: str = Field(min_length=1)
+    text_deployment: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    # The native Search vectorizer accepts only these model names.
+    text_model: TextEmbeddingModel
+    text_model_version: str = Field(min_length=1)
+    text_dimensions: int = Field(default=3072, ge=1, le=3072)
+    models_endpoint: str = Field(min_length=1)
+    image_deployment: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    image_model: str = Field(min_length=1)
+    image_model_version: str = Field(min_length=1)
+    # Cohere Embed v5 output sizes; the largest, for quality.
+    image_dimensions: Literal[256, 512, 768, 1024, 1536, 2048] = 2048
+    # Foundry serves Cohere's own v2 embed API under this path of the account's models endpoint.
+    image_route: str = "/providers/cohere/v2/embed"
+    text_max_inputs: int = Field(default=2048, ge=1, le=2048)
+    text_max_request_tokens: int = Field(default=300_000, ge=1, le=300_000)
+    image_max_inputs: int = Field(default=96, ge=1, le=96)
+    image_max_request_bytes: int = Field(default=20_000_000, ge=1, le=20_000_000)
+    search_max_documents: int = Field(default=1000, ge=1, le=1000)
+    search_max_request_bytes: int = Field(default=16_000_000, ge=1, le=16_000_000)
+    # A 429 was not processed, so resending it is safe; bounded, and logged on every wait.
+    rate_limit_retries: int = Field(default=4, ge=0, le=10)
+    rate_limit_max_wait_seconds: float = Field(default=60, gt=0, le=600)
+    request_timeout_seconds: float = Field(default=120, gt=0, le=600)
+    corpus: CorpusSettings = CorpusSettings()
+
+
+# azd provisioning outputs (infra/main.bicep) for the index stage.
+INDEX_ENVIRONMENT = {
+    "tenant_id": "AZURE_TENANT_ID",
+    "search_endpoint": "AZURE_SEARCH_ENDPOINT",
+    "openai_endpoint": "AZURE_OPENAI_ENDPOINT",
+    "text_deployment": "AZURE_TEXT_EMBEDDING_DEPLOYMENT",
+    "text_model": "AZURE_TEXT_EMBEDDING_MODEL",
+    "text_model_version": "AZURE_TEXT_EMBEDDING_MODEL_VERSION",
+    "models_endpoint": "AZURE_AI_MODELS_ENDPOINT",
+    "image_deployment": "AZURE_EMBEDDING_DEPLOYMENT",
+    "image_model": "AZURE_EMBEDDING_MODEL",
+    "image_model_version": "AZURE_EMBEDDING_MODEL_VERSION",
+}
+# Optional; unset keeps the IndexSettings default.
+INDEX_OPTIONS = {"index_name": "HANDWRITTEN_DOCS_SEARCH_INDEX"}
+
+
+def load_index_settings() -> IndexSettings:
+    """Read the index stage's targets from the environment only."""
+    missing = [name for name in INDEX_ENVIRONMENT.values() if not os.environ.get(name, "").strip()]
+    if missing:
+        raise ValueError(
+            "missing knowledge index settings: "
+            + ", ".join(missing)
+            + "; provision with the aiSearch feature on (docs/handwriting-azure.md)"
+        )
+    values = {key: os.environ[name].strip() for key, name in INDEX_ENVIRONMENT.items()}
+    options = {
+        key: value
+        for key, name in INDEX_OPTIONS.items()
+        if (value := os.environ.get(name, "").strip())
+    }
+    return IndexSettings(**values, **options)
