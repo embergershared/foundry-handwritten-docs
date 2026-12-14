@@ -92,10 +92,10 @@ answer.
 
 The existing preprovision hook encodes feature overrides and seeds naming/tags.
 AI operators must be explicit, including in core; do not silently discover or grant
-roles to arbitrary directory users. Preflight reads model SKU metadata from
-`model.skus` and checks actual regional service usage. It never substitutes global
-capacity or requests a quota increase. Generic quota-provider availability is not
-proof that Cognitive Services model quota is available.
+roles to arbitrary directory users. Preflight does not check model availability or
+quota (#59): a check of free units fails a re-provision, because an existing deployment
+already holds its own units. ARM reports a real shortfall when the deployment runs, and
+nothing substitutes another deployment type or requests a quota increase.
 
 ## Vision model comparison
 
@@ -114,9 +114,8 @@ Astra and Sol are not offered in East US 2, so a second Foundry account (Bicep m
 network bypass, the same single-IPv4 firewall, the same operators' roles and metrics only.
 Each GPT-6 deployment gets `AZURE_VISION_COMPARISON_CAPACITY` units (default 200): a
 reasoning request is estimated at about 5,100 tokens, prompt plus its 4,000-token cap, so 30
-requests a minute need about 153,000 tokens a minute. Preflight checks each pinned model,
-version, deployment type, capacity limits and quota in its own region (GPT-6.2 Sol whenever
-Foundry is composed, the others with the opt-in), and substitutes nothing. The pinned GPT-4.1
+requests a minute need about 153,000 tokens a minute. Each model is pinned to its version and
+deployment type, and nothing is substituted. The pinned GPT-4.1
 deployment stays in the main account, one setting away
 (`HANDWRITTEN_DOCS_VISION_MODEL=gpt-4.1`).
 
@@ -124,7 +123,7 @@ Anthropic's models in Foundry are a planned follow-up for the same comparison; t
 available in the subscription used for this PoC, so none is composed here.
 
 Default environment values match the Bicep parameters. Model name/version/capacity
-are configurable but must pass availability, lifecycle and quota gates and the
+are configurable but need the model offered and not retired in its region, and the
 plan's approval; model version `latest` is forbidden. GPT-4.1, the earlier default, has an
 advertised retirement on 2027-04-14; reassess by 2027-03-01. No automatic upgrade.
 
@@ -165,7 +164,13 @@ azd env set AZURE_TEXT_EMBEDDING_MODEL text-embedding-3-large
 azd env set AZURE_TEXT_EMBEDDING_MODEL_VERSION 1
 azd env set AZURE_TEXT_EMBEDDING_CAPACITY 50
 azd env set AZURE_SEARCH_SKU basic
+azd env set AZURE_SEARCH_LOCATION eastus
 ```
+
+`AZURE_SEARCH_LOCATION` places the Search service and its perimeter (#60); empty means the main
+region. East US 2 had no capacity for new Search services on 2026-12-13, so the handwriting-poc
+environment uses `eastus`. The embedding deployments stay in the main Foundry account; Search
+reaches them across regions.
 
 Search Basic bills about USD 0.101 an hour in East US 2 even when idle (public retail price,
 2026-12-13); check the current price before provisioning. Provisioning still needs explicit

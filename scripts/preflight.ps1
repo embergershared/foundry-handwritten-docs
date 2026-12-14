@@ -333,26 +333,6 @@ if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence -or $fe
     }
     Assert-HandwritingDeploymentSettings -Settings $aiSettings -AssignRoles $featureSettings.roleAssignments `
         -OperatorCount $operatorPrincipalIds.Count
-    if ($featureSettings.aiFoundry) {
-        $models = @(Invoke-AzJson -Arguments @(
-            'cognitiveservices', 'model', 'list', '--subscription', $subscriptionId, '--location', $location
-        ))
-        $usage = @(Invoke-AzJson -Arguments @(
-            'cognitiveservices', 'usage', 'list', '--subscription', $subscriptionId, '--location', $location
-        ))
-        Assert-HandwritingModelQuota -Settings $aiSettings -Models $models -Usage $usage
-        # The default vision model (GPT-6.2 Sol) lives in the second region, so it is checked with
-        # Foundry; the comparison models only with AZURE_VISION_COMPARISON.
-        $compareLocation = $aiSettings.AZURE_VISION_COMPARISON_LOCATION
-        $compareModels = @(Invoke-AzJson -Arguments @(
-            'cognitiveservices', 'model', 'list', '--subscription', $subscriptionId, '--location', $compareLocation
-        ))
-        $compareUsage = @(Invoke-AzJson -Arguments @(
-            'cognitiveservices', 'usage', 'list', '--subscription', $subscriptionId, '--location', $compareLocation
-        ))
-        Assert-HandwritingComparisonQuota -Settings $aiSettings -MainModels $models -MainUsage $usage `
-            -CompareModels $compareModels -CompareUsage $compareUsage
-    }
     if ($featureSettings.aiSearch) {
         $searchSettings = Get-KnowledgeSearchSettings -ReadValue {
             param($name)
@@ -360,8 +340,6 @@ if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence -or $fe
             if ($LASTEXITCODE -eq 0) { $value }
         }
         Assert-KnowledgeSearchSettings -Settings $searchSettings -AiFoundry ([bool] $featureSettings.aiFoundry)
-        Assert-EmbeddingModelQuota -Settings $searchSettings -Models $models -Usage $usage
-        Assert-EmbeddingModelQuota -Settings $searchSettings -Models $models -Usage $usage -Prefix AZURE_TEXT_EMBEDDING
     }
     if ($featureSettings.documentIntelligence) {
         $serviceSkus = @(Invoke-AzJson -Arguments @(
@@ -376,7 +354,7 @@ if ($featureSettings.aiFoundry -or $featureSettings.documentIntelligence -or $fe
             throw 'Document Intelligence S0 is unavailable or restricted in the selected region.'
         }
     }
-    Write-Output 'AI access, explicit operators and regional model/quota gates passed; keys and network bypasses remain disabled.'
+    Write-Output 'AI access, explicit operators and pinned model settings passed; keys stay disabled.'
 }
 
 # ---------------------------------------------------------------------------

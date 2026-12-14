@@ -82,107 +82,6 @@ function Assert-HandwritingDeploymentSettings {
 # GPT-6 models (#29), pinned as in infra/main.bicep; Region is 'main' (the deployment region)
 # or 'compare' (AZURE_VISION_COMPARISON_LOCATION, for models the main region lacks). Default
 # marks the default vision model, deployed with Foundry; the others need AZURE_VISION_COMPARISON.
-$HandwritingComparisonModels = @(
-    @{ Name = 'gpt-6-astra'; Version = '2026-09-03'; Region = 'main'; Default = $false }
-    @{ Name = 'gpt-6.1-sol'; Version = '2026-09-29'; Region = 'main'; Default = $false }
-    @{ Name = 'gpt-6.2-astra'; Version = '2026-11-17'; Region = 'compare'; Default = $false }
-    @{ Name = 'gpt-6.2-sol'; Version = '2026-11-17'; Region = 'compare'; Default = $true }
-)
-
-function Assert-ModelDeploymentAvailable {
-    param(
-        [Parameter(Mandatory)] [object[]] $Models,
-        [Parameter(Mandatory)] [object[]] $Usage,
-        [Parameter(Mandatory)] [string] $Name,
-        [Parameter(Mandatory)] [string] $Version,
-        [Parameter(Mandatory)] [string] $Sku,
-        [Parameter(Mandatory)] [int] $Capacity
-    )
-
-    $matches = @($Models | Where-Object {
-        $_.kind -eq 'AIServices' -and $_.model.name -ceq $Name -and $_.model.version -ceq $Version
-    })
-    if ($matches.Count -ne 1) {
-        throw "Model $Name $Version is unavailable or ambiguous in its region."
-    }
-    $model = $matches[0].model
-    if ($model.lifecycleStatus -in @('Deprecated', 'Disabled') -or
-        ($model.deprecation.inference -and [DateTimeOffset]::Parse($model.deprecation.inference) -le [DateTimeOffset]::UtcNow)) {
-        throw "Model $Name is retired or disabled. Obtain approval for a replacement."
-    }
-    $skus = @($model.skus | Where-Object name -CEQ $Sku)
-    if ($skus.Count -ne 1) {
-        throw "Model $Name is not offered as $Sku in its region; no other deployment type is substituted."
-    }
-    $limits = $skus[0].capacity
-    if (($null -ne $limits.minimum -and $Capacity -lt $limits.minimum) -or
-        ($null -ne $limits.maximum -and $Capacity -gt $limits.maximum) -or
-        ($null -ne $limits.step -and $limits.step -gt 0 -and
-            (($Capacity - [int] $limits.minimum) % $limits.step) -ne 0)) {
-        throw "Requested capacity for $Name does not satisfy the advertised SKU limits."
-    }
-    $quotas = @($Usage | Where-Object { $_.name.value -ceq $skus[0].usageName })
-    if ($quotas.Count -ne 1 -or $null -eq $quotas[0].limit -or $null -eq $quotas[0].currentValue -or
-        ($quotas[0].limit - $quotas[0].currentValue) -lt $Capacity) {
-        throw "Quota for $Name is missing or insufficient; no automatic quota increase is permitted."
-    }
-}
-
-function Assert-HandwritingComparisonQuota {
-    param(
-        [Parameter(Mandatory)] [hashtable] $Settings,
-        [Parameter(Mandatory)] [object[]] $MainModels,
-        [Parameter(Mandatory)] [object[]] $MainUsage,
-        [Parameter(Mandatory)] [object[]] $CompareModels,
-        [Parameter(Mandatory)] [object[]] $CompareUsage
-    )
-
-    $comparison = $Settings.AZURE_VISION_COMPARISON -ceq 'true'
-    foreach ($entry in @($HandwritingComparisonModels | Where-Object { $_.Default -or $comparison })) {
-        $models, $usage = if ($entry.Region -eq 'main') { $MainModels, $MainUsage } else { $CompareModels, $CompareUsage }
-        Assert-ModelDeploymentAvailable -Models $models -Usage $usage -Name $entry.Name -Version $entry.Version `
-            -Sku $Settings.AZURE_VISION_COMPARISON_SKU -Capacity ([int] $Settings.AZURE_VISION_COMPARISON_CAPACITY)
-    }
-}
-
-function Assert-HandwritingModelQuota {
-    param(
-        [Parameter(Mandatory)] [hashtable] $Settings,
-        [Parameter(Mandatory)] [object[]] $Models,
-        [Parameter(Mandatory)] [object[]] $Usage
-    )
-
-    $matches = @($Models | Where-Object {
-        $_.kind -eq 'AIServices' -and $_.model.name -ceq $Settings.AZURE_VISION_MODEL -and
-        $_.model.version -ceq $Settings.AZURE_VISION_MODEL_VERSION
-    })
-    if ($matches.Count -ne 1) {
-        throw 'Pinned vision model/version is unavailable or ambiguous in the selected region.'
-    }
-    $model = $matches[0].model
-    if ($model.lifecycleStatus -in @('Deprecated', 'Disabled') -or
-        ($model.deprecation.inference -and [DateTimeOffset]::Parse($model.deprecation.inference) -le [DateTimeOffset]::UtcNow)) {
-        throw 'The pinned vision model is retired or disabled. Obtain approval for a replacement.'
-    }
-    $skus = @($model.skus | Where-Object name -CEQ 'Standard')
-    if ($skus.Count -ne 1) {
-        throw 'Regional Standard SKU is unavailable; no global or provisioned fallback is permitted.'
-    }
-    $capacity = [int] $Settings.AZURE_VISION_CAPACITY
-    $limits = $skus[0].capacity
-    if (($null -ne $limits.minimum -and $capacity -lt $limits.minimum) -or
-        ($null -ne $limits.maximum -and $capacity -gt $limits.maximum) -or
-        ($null -ne $limits.step -and $limits.step -gt 0 -and
-            (($capacity - [int] $limits.minimum) % $limits.step) -ne 0)) {
-        throw 'Requested capacity does not satisfy the advertised model SKU limits.'
-    }
-    $quotas = @($Usage | Where-Object { $_.name.value -ceq $skus[0].usageName })
-    if ($quotas.Count -ne 1 -or $null -eq $quotas[0].limit -or $null -eq $quotas[0].currentValue -or
-        ($quotas[0].limit - $quotas[0].currentValue) -lt $capacity) {
-        throw 'Regional model quota is missing or insufficient; no automatic quota increase is permitted.'
-    }
-}
-
 function Get-KnowledgeSearchSettings {
     param([Parameter(Mandatory)] [scriptblock] $ReadValue)
 
@@ -196,6 +95,7 @@ function Get-KnowledgeSearchSettings {
         AZURE_TEXT_EMBEDDING_MODEL_VERSION = '1'
         AZURE_TEXT_EMBEDDING_CAPACITY = '50'
         AZURE_SEARCH_SKU = 'basic'
+        AZURE_SEARCH_LOCATION = ''
     }
     $settings = @{}
     foreach ($name in $defaults.Keys) {
@@ -236,44 +136,8 @@ function Assert-KnowledgeSearchSettings {
     if ($Settings.AZURE_SEARCH_SKU -cnotin @('basic', 'standard')) {
         throw 'AZURE_SEARCH_SKU must be basic or standard.'
     }
-}
-
-function Assert-EmbeddingModelQuota {
-    param(
-        [Parameter(Mandatory)] [hashtable] $Settings,
-        [Parameter(Mandatory)] [object[]] $Models,
-        [Parameter(Mandatory)] [object[]] $Usage,
-        [ValidateSet('AZURE_EMBEDDING', 'AZURE_TEXT_EMBEDDING')] [string] $Prefix = 'AZURE_EMBEDDING'
-    )
-
-    # The one documented Global Standard exception (docs/decisions/0002-knowledge-search.md):
-    # the multimodal embedding model is offered only as Global Standard. The text model stays regional.
-    $skuName = if ($Prefix -ceq 'AZURE_EMBEDDING') { 'GlobalStandard' } else { 'Standard' }
-    $matches = @($Models | Where-Object {
-        $_.kind -eq 'AIServices' -and $_.model.name -ceq $Settings["${Prefix}_MODEL"] -and
-        $_.model.version -ceq $Settings["${Prefix}_MODEL_VERSION"]
-    })
-    if ($matches.Count -ne 1) {
-        throw 'Pinned embedding model/version is unavailable or ambiguous in the selected region.'
-    }
-    $model = $matches[0].model
-    if ($model.lifecycleStatus -in @('Deprecated', 'Disabled') -or
-        ($model.deprecation.inference -and [DateTimeOffset]::Parse($model.deprecation.inference) -le [DateTimeOffset]::UtcNow)) {
-        throw 'The pinned embedding model is retired or disabled. Obtain approval for a replacement.'
-    }
-    $skus = @($model.skus | Where-Object name -CEQ $skuName)
-    if ($skus.Count -ne 1) {
-        throw "The approved $skuName SKU of $Prefix is unavailable in the selected region; no other SKU is permitted."
-    }
-    $capacity = [int] $Settings["${Prefix}_CAPACITY"]
-    $limits = $skus[0].capacity
-    if (($null -ne $limits.minimum -and $capacity -lt $limits.minimum) -or
-        ($null -ne $limits.maximum -and $capacity -gt $limits.maximum)) {
-        throw 'Requested embedding capacity does not satisfy the advertised model SKU limits.'
-    }
-    $quotas = @($Usage | Where-Object { $_.name.value -ceq $skus[0].usageName })
-    if ($quotas.Count -ne 1 -or $null -eq $quotas[0].limit -or $null -eq $quotas[0].currentValue -or
-        ($quotas[0].limit - $quotas[0].currentValue) -lt $capacity) {
-        throw 'Embedding model quota is missing or insufficient; no automatic quota increase is permitted.'
+    # Empty means the main region (#60).
+    if ($Settings.AZURE_SEARCH_LOCATION -and $Settings.AZURE_SEARCH_LOCATION -cnotmatch '^[a-z][a-z0-9]+$') {
+        throw 'AZURE_SEARCH_LOCATION must be an Azure region name or empty.'
     }
 }

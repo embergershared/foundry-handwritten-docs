@@ -47,8 +47,8 @@ separate explicit approval.**
 | Idle cost | Search Basic USD 0.101/hour in East US 2 (public retail price checked 2026-12-13), about USD 74/month; embeddings and agent runs per use |
 
 Preflight adds: `aiSearch` needs `aiFoundry`; for each embedding deployment a valid, distinct name,
-pinned model version (never `latest`) and positive capacity; the `basic`/`standard` tier; each pinned
-model offered in the region and not retired, with enough quota on its one approved SKU (Global
+pinned model version (never `latest`) and positive capacity; the `basic`/`standard` tier. Model
+availability and quota are not prechecked (#59); each model keeps its one approved SKU (Global
 Standard for the image model, regional Standard for the text model, never a fallback).
 
 ## Target
@@ -91,8 +91,8 @@ Any local tenant-catalog addition is ignored and must preserve existing entries.
    operator roles and metrics-only diagnostics; add a matching DI catalog module.
 2. Wire both as default-off feature overrides in subscription composition, azd
    parameters, hooks and preflight; preserve core/private/full behavior without opt-in.
-3. Validate IPv4, required operators, provider registration, selected regional model
-   version/SKU/capacity and service-specific quota before provisioning. Reject empty
+3. Validate IPv4, required operators, provider registration and pinned model
+   version/capacity settings before provisioning; model quota is not prechecked (#59). Reject empty
    or unrestricted public allowlists. Keep target-bearing output in private local logs.
 4. Update docs/catalog/generated tables using the existing generators and add synthetic
    Bicep/preflight regression tests. Run local application and infrastructure checks.

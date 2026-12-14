@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- `AZURE_SEARCH_LOCATION` places the knowledge Search service and its perimeter in their own
+  region (empty means the main region); the embedding deployments stay in the main Foundry
+  account. East US 2 had no capacity for new Search services, so handwriting-poc uses `eastus` (#60).
 - Knowledge index stage (`python -m handwritten_docs.index`, opt-in, live): a document's readings a
   person approved, whose approval still matches, are embedded (text with `text-embedding-3-large`,
   crops with `Cohere-Embed-V5-Pro`) and pushed to Azure AI Search, whose index gets the native text
@@ -74,6 +77,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `144dpi` (#43).
 
 ### Fixed
+- Preflight no longer checks model availability or quota: it counted the units an existing
+  deployment already holds, so re-provisioning failed on the deployed GPT-6.2 Sol. Azure reports
+  a real shortfall when the deployment runs (#59).
 - Live recognition: a vision request the content filter blocks (a false positive on one crop,
   blocked again on every rerun) no longer stops the run; it is saved as no vision reading and its
   item goes to review with the reason, a line item keeping Document Intelligence's text (#52).

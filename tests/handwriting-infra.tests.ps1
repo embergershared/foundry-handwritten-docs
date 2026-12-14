@@ -10,26 +10,6 @@ function New-TestAiSettings {
     return $settings
 }
 
-function New-TestModelEvidence {
-    return @{
-        Models = @([pscustomobject] @{
-            kind = 'AIServices'
-            model = [pscustomobject] @{
-                name = 'gpt-4.1'; version = '2025-04-14'; lifecycleStatus = 'GenerallyAvailable'
-                deprecation = [pscustomobject] @{ inference = $null }
-                skus = @([pscustomobject] @{
-                    name = 'Standard'; usageName = 'OpenAI.Standard.gpt4.1'
-                    capacity = [pscustomobject] @{ minimum = 1; maximum = 100; step = 1 }
-                })
-            }
-        })
-        Usage = @([pscustomobject] @{
-            name = [pscustomobject] @{ value = 'OpenAI.Standard.gpt4.1' }
-            limit = 100; currentValue = 0
-        })
-    }
-}
-
 Test-Case 'AI settings require one explicit public IPv4 and explicit roles' {
     $settings = New-TestAiSettings
     Assert-HandwritingDeploymentSettings -Settings $settings -AssignRoles $true -OperatorCount 1
@@ -62,86 +42,6 @@ Test-Case 'AI preflight rejects unpinned models and invalid capacities' {
         Assert-Throws -Action {
             Assert-HandwritingDeploymentSettings -Settings $settings -AssignRoles $true -OperatorCount 1
         } -Message 'Capacity must be a positive integer.'
-    }
-}
-
-Test-Case 'Model discovery uses nested SKU metadata and real regional quota' {
-    $settings = New-TestAiSettings
-    $evidence = New-TestModelEvidence
-    Assert-HandwritingModelQuota -Settings $settings @evidence
-    $evidence.Usage[0].currentValue = 95
-    Assert-Throws -Action { Assert-HandwritingModelQuota -Settings $settings @evidence } `
-        -Message 'Insufficient quota must stop deployment.'
-    $evidence = New-TestModelEvidence
-    $evidence.Models[0].model.skus[0].name = 'GlobalStandard'
-    Assert-Throws -Action { Assert-HandwritingModelQuota -Settings $settings @evidence } `
-        -Message 'There is no global fallback.'
-    $evidence = New-TestModelEvidence
-    $evidence.Models[0].model.version = '2025-01-01'
-    Assert-Throws -Action { Assert-HandwritingModelQuota -Settings $settings @evidence } `
-        -Message 'A different pinned version cannot satisfy the request.'
-    $evidence = New-TestModelEvidence
-    $evidence.Models[0].model.deprecation.inference = '2020-01-01T00:00:00Z'
-    Assert-Throws -Action { Assert-HandwritingModelQuota -Settings $settings @evidence } `
-        -Message 'A retired model cannot be deployed.'
-}
-
-function New-TestComparisonEvidence {
-    param([string] $Sku = 'DataZoneStandard', [int] $Free = 333, [switch] $DefaultOnly)
-    $offered = @($HandwritingComparisonModels | Where-Object { $_.Default -or -not $DefaultOnly })
-    $models = foreach ($entry in $offered) {
-        [pscustomobject] @{
-            kind = 'AIServices'
-            model = [pscustomobject] @{
-                name = $entry.Name; version = $entry.Version; lifecycleStatus = 'GenerallyAvailable'
-                deprecation = [pscustomobject] @{ inference = $null }
-                skus = @([pscustomobject] @{
-                    name = $Sku; usageName = "OpenAI.$Sku.$($entry.Name)"
-                    capacity = [pscustomobject] @{ minimum = 1; maximum = 1000; step = 1 }
-                })
-            }
-        }
-    }
-    $usage = foreach ($entry in $offered) {
-        [pscustomobject] @{ name = [pscustomobject] @{ value = "OpenAI.$Sku.$($entry.Name)" }; limit = $Free; currentValue = 0 }
-    }
-    return @{ MainModels = @($models); MainUsage = @($usage); CompareModels = @($models); CompareUsage = @($usage) }
-}
-
-Test-Case 'Comparison models need their pinned version, deployment type and quota' {
-    $settings = New-TestAiSettings
-    Assert-HandwritingDeploymentSettings -Settings $settings -AssignRoles $true -OperatorCount 1
-    $evidence = New-TestComparisonEvidence
-    Assert-HandwritingComparisonQuota -Settings $settings @evidence
-    $evidence = New-TestComparisonEvidence -Free 100
-    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
-        -Message 'Insufficient comparison quota must stop deployment.'
-    $evidence = New-TestComparisonEvidence -Sku 'GlobalStandard'
-    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
-        -Message 'Another deployment type is never substituted for the configured one.'
-    $settings.AZURE_VISION_COMPARISON_SKU = 'ProvisionedManaged'
-    Assert-Throws -Action { Assert-HandwritingDeploymentSettings -Settings $settings -AssignRoles $true -OperatorCount 1 } `
-        -Message 'Only the two pay-per-token deployment types are allowed.'
-}
-
-Test-Case 'The default vision model is checked with Foundry, the comparison models only on opt-in' {
-    $settings = New-TestAiSettings
-    $evidence = New-TestComparisonEvidence -DefaultOnly
-    Assert-HandwritingComparisonQuota -Settings $settings @evidence
-    $evidence = New-TestComparisonEvidence -DefaultOnly -Free 100
-    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
-        -Message 'The default model needs its quota even without the comparison.'
-    $settings.AZURE_VISION_COMPARISON = 'true'
-    $evidence = New-TestComparisonEvidence -DefaultOnly
-    Assert-Throws -Action { Assert-HandwritingComparisonQuota -Settings $settings @evidence } `
-        -Message 'The comparison opt-in needs every comparison model.'
-}
-
-Test-Case 'Comparison models in preflight match the pinned Bicep deployments' {
-    $bicep = Get-Content -Raw (Get-RepoPath 'infra/main.bicep')
-    foreach ($entry in $HandwritingComparisonModels) {
-        $pattern = "model: '$([regex]::Escape($entry.Name))'\s+version: '$($entry.Version)'"
-        Assert-True -Condition ($bicep -match $pattern) -Message "$($entry.Name) must be pinned the same in Bicep."
     }
 }
 
@@ -234,52 +134,6 @@ function New-TestSearchSettings {
     return Get-KnowledgeSearchSettings -ReadValue { param($name) '' }
 }
 
-function New-TestEmbeddingEvidence {
-    return @{
-        Models = @([pscustomobject] @{
-            kind = 'AIServices'
-            model = [pscustomobject] @{
-                name = 'Cohere-Embed-V5-Pro'; version = '1'; lifecycleStatus = 'GenerallyAvailable'
-                deprecation = [pscustomobject] @{ inference = $null }
-                skus = @([pscustomobject] @{
-                    name = 'GlobalStandard'; usageName = 'AIServices.GlobalStandard.Cohere-Embed-V5-Pro'
-                    capacity = [pscustomobject] @{ minimum = $null; maximum = 1000000; step = $null }
-                })
-            }
-        })
-        Usage = @([pscustomobject] @{
-            name = [pscustomobject] @{ value = 'AIServices.GlobalStandard.Cohere-Embed-V5-Pro' }
-            limit = 1000; currentValue = 0
-        })
-    }
-}
-
-function New-TestTextEmbeddingEvidence {
-    return @{
-        Models = @([pscustomobject] @{
-            kind = 'AIServices'
-            model = [pscustomobject] @{
-                name = 'text-embedding-3-large'; version = '1'; lifecycleStatus = 'GenerallyAvailable'
-                deprecation = [pscustomobject] @{ inference = '2099-01-01T00:00:00Z' }
-                skus = @(
-                    [pscustomobject] @{
-                        name = 'Standard'; usageName = 'OpenAI.Standard.text-embedding-3-large'
-                        capacity = [pscustomobject] @{ minimum = $null; maximum = 350; step = $null }
-                    },
-                    [pscustomobject] @{
-                        name = 'GlobalStandard'; usageName = 'OpenAI.GlobalStandard.text-embedding-3-large'
-                        capacity = [pscustomobject] @{ minimum = $null; maximum = 2000; step = $null }
-                    }
-                )
-            }
-        })
-        Usage = @([pscustomobject] @{
-            name = [pscustomobject] @{ value = 'OpenAI.Standard.text-embedding-3-large' }
-            limit = 350; currentValue = 0
-        })
-    }
-}
-
 Test-Case 'Knowledge search settings need Foundry, a pinned model and a positive capacity' {
     $settings = New-TestSearchSettings
     Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true
@@ -311,40 +165,23 @@ Test-Case 'Knowledge search settings need Foundry, a pinned model and a positive
     $settings.AZURE_SEARCH_SKU = 'free'
     Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
         -Message 'The free tier has no managed identity or Entra data-plane roles.'
+    $settings = New-TestSearchSettings
+    $settings.AZURE_SEARCH_LOCATION = 'eastus'
+    Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true
+    $settings.AZURE_SEARCH_LOCATION = 'East US'
+    Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
+        -Message 'The Search region must be an Azure region name.'
 }
 
-Test-Case 'Embedding quota check accepts only the approved Global Standard SKU' {
-    $settings = New-TestSearchSettings
-    $evidence = New-TestEmbeddingEvidence
-    Assert-EmbeddingModelQuota -Settings $settings @evidence
-    $evidence.Usage[0].currentValue = 950
-    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence } `
-        -Message 'Insufficient quota must stop deployment.'
-    $evidence = New-TestEmbeddingEvidence
-    $evidence.Models[0].model.skus[0].name = 'DataZoneStandard'
-    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence } `
-        -Message 'Only the approved SKU is accepted.'
-    $evidence = New-TestEmbeddingEvidence
-    $evidence.Models[0].model.deprecation.inference = '2020-01-01T00:00:00Z'
-    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence } `
-        -Message 'A retired embedding model cannot be deployed.'
-}
-
-Test-Case 'Text embedding quota check accepts only the regional Standard SKU' {
-    $settings = New-TestSearchSettings
-    $evidence = New-TestTextEmbeddingEvidence
-    Assert-EmbeddingModelQuota -Settings $settings @evidence -Prefix AZURE_TEXT_EMBEDDING
-    $evidence.Usage[0].currentValue = 320
-    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence -Prefix AZURE_TEXT_EMBEDDING } `
-        -Message 'Insufficient regional quota must stop deployment, with no global fallback.'
-    $evidence = New-TestTextEmbeddingEvidence
-    $evidence.Models[0].model.skus = @($evidence.Models[0].model.skus[1])
-    $evidence.Usage = @([pscustomobject] @{
-        name = [pscustomobject] @{ value = 'OpenAI.GlobalStandard.text-embedding-3-large' }
-        limit = 2000; currentValue = 0
-    })
-    Assert-Throws -Action { Assert-EmbeddingModelQuota -Settings $settings @evidence -Prefix AZURE_TEXT_EMBEDDING } `
-        -Message 'The text model never falls back to Global Standard.'
+Test-Case 'Search and its perimeter follow AZURE_SEARCH_LOCATION, defaulting to the main region' {
+    $bicep = Get-Content -Raw (Get-RepoPath 'infra/main.bicep')
+    Assert-True -Condition ($bicep -match "var searchRegion = empty\(searchLocation\) \? location : searchLocation") `
+        -Message 'An empty Search location must fall back to the main region.'
+    Assert-True -Condition ($bicep -match "module aiSearch [^\n]+\n(?:.*\n){0,15}?\s+location: searchRegion") `
+        -Message 'The Search module must be placed in the Search region.'
+    $parameters = Get-Content -Raw (Get-RepoPath 'infra/main.parameters.json') | ConvertFrom-Json
+    Assert-True -Condition ($parameters.parameters.searchLocation.value -ceq '${AZURE_SEARCH_LOCATION}') `
+        -Message 'azd must pass AZURE_SEARCH_LOCATION through.'
 }
 
 Test-Case 'Search disables keys, sits in an enforced perimeter and logs only metrics' {

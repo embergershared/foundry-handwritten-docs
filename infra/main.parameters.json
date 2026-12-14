@@ -88,6 +88,9 @@
     },
     "searchSku": {
       "value": "${AZURE_SEARCH_SKU=basic}"
+    },
+    "searchLocation": {
+      "value": "${AZURE_SEARCH_LOCATION}"
     }
   }
 }
