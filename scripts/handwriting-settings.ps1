@@ -95,6 +95,7 @@ function Get-KnowledgeSearchSettings {
         AZURE_TEXT_EMBEDDING_MODEL_VERSION = '1'
         AZURE_TEXT_EMBEDDING_CAPACITY = '50'
         AZURE_SEARCH_SKU = 'basic'
+        AZURE_SEARCH_LOCATION = ''
     }
     $settings = @{}
     foreach ($name in $defaults.Keys) {
@@ -134,5 +135,9 @@ function Assert-KnowledgeSearchSettings {
     }
     if ($Settings.AZURE_SEARCH_SKU -cnotin @('basic', 'standard')) {
         throw 'AZURE_SEARCH_SKU must be basic or standard.'
+    }
+    # Empty means the main region (#60).
+    if ($Settings.AZURE_SEARCH_LOCATION -and $Settings.AZURE_SEARCH_LOCATION -cnotmatch '^[a-z][a-z0-9]+$') {
+        throw 'AZURE_SEARCH_LOCATION must be an Azure region name or empty.'
     }
 }

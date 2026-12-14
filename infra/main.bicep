@@ -154,6 +154,8 @@ param textEmbeddingCapacity int = 50
   'standard'
 ])
 param searchSku string = 'basic'
+@description('Region of the Search service and its perimeter; empty means the main region. The embedding deployments stay in the main Foundry account (#60).')
+param searchLocation string = ''
 
 @description('VNet address space. Default subnet parameters are derived from this /22.')
 param vnetAddressPrefix string = '10.42.0.0/22'
@@ -445,6 +447,8 @@ var deployDocumentIntelligence = bool(featureSettings.documentIntelligence)
 // deployment exists only when both are on.
 var deployAiSearch = bool(featureSettings.aiSearch)
 var deployEmbedding = deployAiFoundry && deployAiSearch
+var searchRegion = empty(searchLocation) ? location : searchLocation
+var searchLocationCode = locationCodeFor(searchRegion)
 var deployAnyVm = deployWindowsVm || deployLinuxVm
 
 // scripts/preflight.ps1 rejects inconsistent combinations with an actionable
@@ -617,20 +621,20 @@ module aiSearch './modules/ai-search/main.bicep' = if (deployAiSearch) {
   params: {
     name: globalName(
       abbreviations.searchService,
-      locationCode,
+      searchLocationCode,
       subscriptionCode,
       environmentName,
       shortUniqueSuffix,
       '-',
       60
     )
-    location: location
+    location: searchRegion
     tags: tags
     sku: searchSku
     perimeterName: azName(
       abbreviations.networkSecurityPerimeter,
       tenantCode,
-      locationCode,
+      searchLocationCode,
       subscriptionCode,
       environmentName,
       ''

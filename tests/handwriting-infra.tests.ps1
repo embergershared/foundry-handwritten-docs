@@ -165,6 +165,23 @@ Test-Case 'Knowledge search settings need Foundry, a pinned model and a positive
     $settings.AZURE_SEARCH_SKU = 'free'
     Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
         -Message 'The free tier has no managed identity or Entra data-plane roles.'
+    $settings = New-TestSearchSettings
+    $settings.AZURE_SEARCH_LOCATION = 'eastus'
+    Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true
+    $settings.AZURE_SEARCH_LOCATION = 'East US'
+    Assert-Throws -Action { Assert-KnowledgeSearchSettings -Settings $settings -AiFoundry $true } `
+        -Message 'The Search region must be an Azure region name.'
+}
+
+Test-Case 'Search and its perimeter follow AZURE_SEARCH_LOCATION, defaulting to the main region' {
+    $bicep = Get-Content -Raw (Get-RepoPath 'infra/main.bicep')
+    Assert-True -Condition ($bicep -match "var searchRegion = empty\(searchLocation\) \? location : searchLocation") `
+        -Message 'An empty Search location must fall back to the main region.'
+    Assert-True -Condition ($bicep -match "module aiSearch [^\n]+\n(?:.*\n){0,15}?\s+location: searchRegion") `
+        -Message 'The Search module must be placed in the Search region.'
+    $parameters = Get-Content -Raw (Get-RepoPath 'infra/main.parameters.json') | ConvertFrom-Json
+    Assert-True -Condition ($parameters.parameters.searchLocation.value -ceq '${AZURE_SEARCH_LOCATION}') `
+        -Message 'azd must pass AZURE_SEARCH_LOCATION through.'
 }
 
 Test-Case 'Search disables keys, sits in an enforced perimeter and logs only metrics' {

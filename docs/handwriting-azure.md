@@ -164,7 +164,13 @@ azd env set AZURE_TEXT_EMBEDDING_MODEL text-embedding-3-large
 azd env set AZURE_TEXT_EMBEDDING_MODEL_VERSION 1
 azd env set AZURE_TEXT_EMBEDDING_CAPACITY 50
 azd env set AZURE_SEARCH_SKU basic
+azd env set AZURE_SEARCH_LOCATION eastus
 ```
+
+`AZURE_SEARCH_LOCATION` places the Search service and its perimeter (#60); empty means the main
+region. East US 2 had no capacity for new Search services on 2026-12-13, so the handwriting-poc
+environment uses `eastus`. The embedding deployments stay in the main Foundry account; Search
+reaches them across regions.
 
 Search Basic bills about USD 0.101 an hour in East US 2 even when idle (public retail price,
 2026-12-13); check the current price before provisioning. Provisioning still needs explicit
