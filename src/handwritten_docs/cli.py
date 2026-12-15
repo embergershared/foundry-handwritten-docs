@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from pypdf.errors import PdfReadError
 
+from .compare import write_comparison
 from .config import load_settings
 from .export import export_pdf
 from .models import Analysis, Review
@@ -40,6 +41,12 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--review", type=Path)
         if name == "review-report":
             command.add_argument("--refresh-bindings", action="store_true")
+    compare = stages.add_parser("compare")
+    compare.add_argument("source", type=Path)
+    compare.add_argument("--pages", required=True)
+    compare.add_argument("--evidence", type=Path, action="append", required=True)
+    compare.add_argument("--labels", type=Path, action="append")
+    compare.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -56,6 +63,10 @@ def main(argv: list[str] | None = None) -> int:
                     "selected": [geometry(reader, p).model_dump() for p in pages],
                     "cloud_processing": False,
                 },
+            )
+        elif args.stage == "compare":
+            write_comparison(
+                args.source, args.evidence, args.output, args.pages, settings, args.labels
             )
         elif args.stage == "analyze":
             result = analyze(args.source, args.evidence, args.output, args.pages, settings)

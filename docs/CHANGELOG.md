@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Comparison page (`python -m handwritten_docs compare`, offline): two or more recorded runs of the
+  same PDF side by side, each line's crop with every vision model's reading and Document
+  Intelligence's, differences marked, filtered by page, result, run or text. With a corrected label
+  file the readings are scored; without one it shows disagreement only (#62).
 - `AZURE_SEARCH_LOCATION` places the knowledge Search service and its perimeter in their own
   region (empty means the main region); the embedding deployments stay in the main Foundry
   account. East US 2 had no capacity for new Search services, so handwriting-poc uses `eastus` (#60).

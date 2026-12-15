@@ -378,6 +378,35 @@ deliberately. `evidence.json`
 records page counts, token totals and seconds per page, but no endpoint or tenant ID.
 Logs never contain endpoints, tenant IDs, file names or document text.
 
+#### Comparing vision models side by side
+
+`compare` puts recorded runs next to each other on one local page, to tune the vision model and
+profile. It is offline: run each model into its own folder first (above), then give `compare`
+two or more `evidence.json` files of the same PDF.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+.venv\Scripts\python -m handwritten_docs compare local-data\<file>.pdf --pages 5 --evidence artifacts\<run-a>\evidence.json --evidence artifacts\<run-b>\evidence.json --labels local-data\<set>\labels-page-5.txt --output artifacts\<comparison>
+```
+
+- **Each row** is one place on the page: the marked band the vision request carried, then every
+  run's reading and Document Intelligence's. Underlined text is extra, struck text is missing.
+- **With `--labels`** (optional, one file per page: the owner's corrected transcription), rows are
+  the label file's and readings are scored against it: rows exact, exact ignoring case, characters
+  right (1 minus the edit distance over the label's characters) and text on blank rows. A label
+  file with rows still to correct, or of another source, is refused.
+- **Without labels**, rows show where runs disagree, not which one is right; marks compare with
+  the first run given. Profiles can split the page into different lines: a line that is not a
+  unit of its own in every run is listed as such, not as a disagreement.
+- **Filters:** page, result and runs (several at once), and a text or row number. Hiding a run
+  does not change a row's result, which always counts every run.
+- On page 5 it reproduces the figures below, except vision text on blank rows, where it counts one
+  more for some models (the earlier count was by hand).
+
+`compare.html` holds document text and crops in one file: keep it in ignored `artifacts/`.
+
 #### Recognition inputs measured
 
 One dense scanned handwritten page (84 reference rows: 79 written, 5 blank) was recognized four times with the same prompt and deployment, and each run scored

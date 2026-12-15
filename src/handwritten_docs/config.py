@@ -59,6 +59,10 @@ def load_settings(path: Path | None = None) -> Settings:
     return settings.model_copy(update={"font_path": Path(font)}) if font else settings
 
 
+# Comparison page (compare.py): units of different runs sharing at least this much of their boxes
+# (intersection over union) are the same row. Kept out of Settings: it never changes an analysis.
+COMPARE_UNIT_OVERLAP = 0.5
+
 # Named recognition inputs: the page image sent to DI and the vision model. Switch with
 # HANDWRITTEN_DOCS_RECOGNITION_PROFILE to compare runs (docs/handwriting-poc.md, "Recognition
 # inputs measured"). The first one is the default (it reads the measured page best, #43); a new
