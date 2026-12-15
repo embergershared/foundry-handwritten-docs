@@ -277,6 +277,10 @@ annotation IDs; it never changes a reading. The request context it adds is a fix
 never DI text, behind `HANDWRITTEN_DOCS_PAGE_PROFILES` (on by default, on measured evidence), and is
 part of the unit key; with it off the request is unchanged. Changing a rule or the wording
 bumps `PROFILE_VERSION`.
+The comparison page (`compare.py`, CLI stage `compare`) is offline: it reads recorded runs'
+`evidence.json` and writes one HTML file, never a run. Without a label file it reports
+disagreement only, never which reading is right. Its filters are the page's shared helpers
+(`multi_select`, the text field with a clear button): reuse them for any new filter.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as
 information, not as a constraint. Change recognition defaults only on measured evidence;
 the profiles' scores are in `docs/handwriting-poc.md` ("Recognition inputs measured").
