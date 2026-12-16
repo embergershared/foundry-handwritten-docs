@@ -7,7 +7,7 @@ only after the approval below is recorded. Keep it aligned with `README.md`,
 
 Status: **Provisioned and verified. Authenticated read-only data-plane requests return HTTP 200
 from the approved workstation IPv4 when the Microsoft corporate VPN is off. Azure AI Search and the
-two embedding deployments are provisioned; no index has been created. Only a few approved pages have
+two embedding deployments are provisioned; no index is on record. Only a few approved pages have
 been read. Every further live run needs its own data, cost and page approval.**
 
 ## Preparation scope
@@ -33,7 +33,7 @@ are recorded below.
 Issue #46, decision [ADR 0002](../docs/decisions/0002-knowledge-search.md), partly replaced by
 [ADR 0003](../docs/decisions/0003-side-by-side-reader.md). Status: **provisioned by 2026-12-14
 (recorded in PR #61) and its resources checked read-only on 2026-12-15. No index, knowledge base or
-agent has been created: the index stage has never run live and the agent is not built. Any index upload and any agent deployment need a separate explicit approval.**
+agent is on record: the index stage has never run live and the agent is not built. Any index upload and any agent deployment need a separate explicit approval.**
 
 | Component | Configuration |
 |---|---|
@@ -46,7 +46,7 @@ agent has been created: the index stage has never run live and the agent is not 
 | Roles | Operators: Search Service Contributor and Search Index Data Contributor on Search, Cognitive Services User on the Foundry account. Search identity: Cognitive Services OpenAI User on the Foundry account (OpenAI models only) |
 | Outputs | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_NAME`, `AZURE_AI_MODELS_ENDPOINT`, `AZURE_EMBEDDING_DEPLOYMENT`, `AZURE_EMBEDDING_MODEL`, `AZURE_EMBEDDING_MODEL_VERSION`, `AZURE_TEXT_EMBEDDING_DEPLOYMENT`, `AZURE_TEXT_EMBEDDING_MODEL`, `AZURE_TEXT_EMBEDDING_MODEL_VERSION`; no keys |
 | Later phases | Knowledge source, knowledge base, toolbox connection, container registry, hosted agent and its Search Index Data Reader grant (#50); the side-by-side reader is the interface (#64, its chat #71, which replaces #51) |
-| Idle cost | Search Basic USD 0.101/hour in East US 2 (public retail price checked 2026-12-13), about USD 74/month; embeddings and agent runs per use |
+| Idle cost | Search Basic USD 0.101/hour in East US, the same as East US 2 (public retail price checked 2026-12-15), about USD 74/month; embeddings and agent runs per use |
 
 Preflight adds: `aiSearch` needs `aiFoundry`; for each embedding deployment a valid, distinct name,
 pinned model version (never `latest`) and positive capacity; the `basic`/`standard` tier. Model
@@ -61,8 +61,8 @@ the workstation until its last phase. Each Azure change below has its own previe
 | Phase | Change in Azure |
 |---|---|
 | #65 to #69: decision, page text, batches, side-by-side view, editing | None |
-| #70: all text searchable | One outbound rule on Search's perimeter for the main Foundry account's host, built in Bicep, no wildcard. A new index |
-| #50: agent | A pinned chat deployment in the main account for the knowledge base, the knowledge base, the hosted agent and its read-only role on Search |
+| #70: all text searchable | One outbound rule on Search's perimeter for the exact Foundry hosts Search is set up to call, built in Bicep, no wildcard. A new index |
+| #50: agent | A pinned chat deployment for the knowledge base (in the main account if a supported model is offered there), the knowledge base, the hosted agent and its read-only role on Search |
 | #71 to #73: chat, learning, whole document | None expected |
 | #74: Azure hosting | Container Apps, registry, managed identity, private Blob Storage, Entra sign-in. Its network is decided then |
 
@@ -254,6 +254,8 @@ not waive any of them.
   dedicated RG, East US 2, workstation-IPv4-restricted public AI endpoints.
 - 2026-10-29: user selected "Approve this plan (Recommended)" for the concrete
   inventory/model/implementation and subsequent validated scoped deployment.
+- Missing: this section has no entry for the provisioning of knowledge search (by 2026-12-14, PR #61).
+  The owner is asked to confirm it in the PR of #65; nothing is recorded on their behalf.
 
 ## Evidence
 

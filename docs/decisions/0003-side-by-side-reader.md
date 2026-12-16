@@ -28,12 +28,13 @@ corrections, search, and a chat whose citations open the cited spot.
 | Store | One JSON file per page with a version number, plus an append-only history | #66, #69 |
 | Authorization of a running app | One standing approval file, per service and document, with an end date | #69, #70, #71 |
 | Life of a saved text | It follows the source PDF and the place on the page, not the run that read it | #69 |
-| Search to Foundry | An outbound rule on Search's perimeter for the main Foundry account's host | #70 |
+| Search to Foundry | An outbound rule on Search's perimeter for the Foundry hosts Search is set up to call | #70 |
 
 It replaces these parts of [ADR 0002](0002-knowledge-search.md): the approved-only index, the
-approval file for every single live call, the local page of #51, and the preview API where the
-generally available one covers the need. The hosted agent, the two embedding models and the push
-from the workstation stay.
+approval for each single call (for the running reader's own calls only), the local page of #51, and
+the preview API where the generally available one covers the need. The hosted agent, the two embedding
+models, the push from the workstation, and a separate approval for recognition, first indexing and
+deployments stay.
 
 ## Findings
 
@@ -64,6 +65,9 @@ from the workstation stay.
 - **Nothing here is built yet.** Until the phase in the table above is merged, the code keeps its
   present rules: approved readings only in the index, one approval file per live command, and a
   refresh that resets every decision.
+- **Document text goes to chat models.** Retrieved passages, reviewed or not, and the questions are
+  sent to the knowledge base's planning model and the agent's model. #50 names both models, their
+  region and where they process data, and the document's owner accepts that before real use.
 - **The outbound rule is documented, not tested.** It is checked on synthetic content in #70.
 - **The agent path is not proven:** whether the agent receives enough detail to cite exact lines,
   whether a question can be limited to given documents, and which identity reaches Search. #50 checks
@@ -148,7 +152,8 @@ chosen in #69 from runs of the same pages.
 This changes the documented rule that any change makes an approval stale, **for text only**. Export
 keeps its full gate: `review.json` is produced from the saves with bindings computed on the current
 run, and with `cleanup_reviewed` always false. No ink is removed until a person has inspected the
-cleanup on that run.
+cleanup on that run: export already leaves an approved line "pending" without it (`eligibility` in
+`export.py`). #69 adds the test that a save alone never replaces anything.
 
 ### Standing approval
 
@@ -161,7 +166,7 @@ and what it covers:
 | Text embedding | A saved edit changes a passage | Document SHA-256 and pages |
 | Image embedding | A line added by hand gets a crop; accepts global processing | Document SHA-256 and pages |
 | Search | Changed passages are pushed; the search box is used | Document SHA-256 and pages; queries are filtered to them |
-| Agent | A chat question is asked | The set of documents it may answer from, each by SHA-256 |
+| Agent | A chat question is asked; accepts the processing location of both chat models | The set of documents it may answer from, each by SHA-256 |
 
 - It is checked at startup **and** before every call. Without a valid entry that service is off, the
   page says so, and reading and editing go on.
@@ -182,10 +187,12 @@ and what it covers:
 
 ### Search to Foundry
 
-Phase 6 (#70) adds one outbound rule to the perimeter in `infra/modules/ai-search`, its host built in
-Bicep from the main Foundry account. No wildcard host. The planning model of #50 is deployed in that
-same account, so one rule covers both calls. Foundry's firewall, its `AzureServices` bypass and the
-Search identity's role do not change.
+Phase 6 (#70) adds one outbound rule to the perimeter in `infra/modules/ai-search`. It lists the exact
+hosts Search is set up to call, built in Bicep from the Foundry account; no wildcard. A Foundry account
+answers on several host names, so the rule follows the one in the vectorizer's setting. The planning
+model of #50 goes in the same account if a supported model is offered there; otherwise its host is
+added to the rule. Foundry's firewall, its `AzureServices` bypass and the Search identity's role do not
+change.
 
 It is checked with a question on synthetic content. If calls are still refused, the same-perimeter
 option is reassessed, starting in transition mode, which logs without blocking.

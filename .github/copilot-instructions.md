@@ -235,7 +235,8 @@ Until a phase is merged the present rule holds; the PR that builds it updates th
 - Live calls of the app (#69 to #71): one standing approval file, per service and document, with an
   end date, checked at startup and before every call. It never covers recognition, the first
   indexing of a document, or a deployment.
-- Search reaches Foundry through one outbound perimeter rule for the account's host (#70), no wildcard.
+- Search reaches Foundry through one outbound perimeter rule for the exact hosts it calls (#70), no
+  wildcard.
 
 See `docs/handwriting-azure.md`. The current public exception requires one approved
 workstation IPv4, ACL default Deny/bypass None and Entra-only access. AI private

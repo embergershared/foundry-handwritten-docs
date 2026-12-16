@@ -1,7 +1,7 @@
 # 0002: Knowledge search with Azure AI Search, multimodal vectors and a Foundry hosted agent
 
 - **Date:** 2026-12-13
-- **Status:** proposed; partly replaced by [0003](0003-side-by-side-reader.md) (approved-only index, approval file for every live call, local page, preview API)
+- **Status:** proposed; partly replaced by [0003](0003-side-by-side-reader.md) (approved-only index, approval per call for the running reader only, local page, preview API)
 - **Issue:** #46 (phase 1: #47)
 
 ## Overview
