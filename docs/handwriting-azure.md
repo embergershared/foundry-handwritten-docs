@@ -133,6 +133,11 @@ The `aiSearch` feature override (it needs `aiFoundry`) prepares the resources of
 search work (#46, [ADR 0002](decisions/0002-knowledge-search.md)): approved readings and their crops
 in an Azure AI Search index, answered by a Foundry hosted agent. It changes nothing else.
 
+[ADR 0003](decisions/0003-side-by-side-reader.md) changes two points, in phase 6 of the side-by-side
+reader (#70): all text is indexed, marked as reviewed or not, and the perimeter gets an outbound rule
+for the main Foundry account. Without that rule, Search's own calls to the text embedding deployment
+are expected to be refused; this has not been tested.
+
 | Resource | Configuration |
 |---|---|
 | Azure AI Search | Basic, keys disabled, system identity, bypass `None`, semantic ranker `free` |
