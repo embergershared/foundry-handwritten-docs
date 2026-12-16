@@ -6,8 +6,9 @@ only after the approval below is recorded. Keep it aligned with `README.md`,
 `docs/`, `azure.yaml`, the hooks and the Bicep.
 
 Status: **Provisioned and verified. Authenticated read-only data-plane requests return HTTP 200
-from the approved workstation IPv4 when the Microsoft corporate VPN is off. No document has been
-processed; a live pilot still needs its own data, cost and page approval.**
+from the approved workstation IPv4 when the Microsoft corporate VPN is off. Azure AI Search and the
+two embedding deployments are provisioned; no index is on record. Only a few approved pages have
+been read. Every further live run needs its own data, cost and page approval.**
 
 ## Preparation scope
 
@@ -27,29 +28,56 @@ deployment after target decisions, plan approval and required validation; it doe
 authorize document upload or unrelated services. Subsequent explicit network choices
 are recorded below.
 
-## Knowledge search extension (proposed, not provisioned)
+## Knowledge search extension (provisioned, no index yet)
 
-Issue #46, decision [ADR 0002](../docs/decisions/0002-knowledge-search.md). Status: **code and
-`azd provision --preview` only. Provisioning, any index upload and any agent deployment need a
-separate explicit approval.**
+Issue #46, decision [ADR 0002](../docs/decisions/0002-knowledge-search.md), partly replaced by
+[ADR 0003](../docs/decisions/0003-side-by-side-reader.md). Status: **provisioned by 2026-12-14
+(recorded in PR #61) and its resources checked read-only on 2026-12-15. No index, knowledge base or
+agent is on record: the index stage has never run live and the agent is not built. Any index upload and any agent deployment need a separate explicit approval.**
 
-| Component | Proposed configuration |
+| Component | Configuration |
 |---|---|
 | Feature override | `aiSearch` (requires `aiFoundry`); off in every profile |
-| Azure AI Search | Basic, 1 replica/partition, semantic ranker `free`, keys disabled, system identity, firewall bypass `None` |
-| Network security perimeter | Enforced association of Search; inbound rules: the approved workstation IPv4 `/32` and this subscription (the Foundry hosted agent's managed identity). Public access is `SecuredByPerimeter` only when AI public access is approved |
+| Azure AI Search | East US (`AZURE_SEARCH_LOCATION`; East US 2 had no capacity, #60), Basic, 1 replica/partition, semantic ranker `free`, keys disabled, system identity, firewall bypass `None` |
+| Network security perimeter | Enforced association of Search; inbound rules: the approved workstation IPv4 `/32` and this subscription (the Foundry hosted agent's managed identity). Public access is `SecuredByPerimeter` only when AI public access is approved. No outbound rule yet: Search's own calls to Foundry need one (next section) |
 | Text embedding deployment | `knowledge-text-embedding`: `text-embedding-3-large` version `1`, regional Standard, capacity 50, no automatic upgrade; the index's native Azure OpenAI vectorizer uses it for the knowledge base |
 | Image embedding deployment | `knowledge-embedding`: `Cohere-Embed-V5-Pro` version `1`, **Global Standard** (only SKU offered; documented data-processing exception), capacity 100, no automatic upgrade; crop images only |
 | Foundry firewall | Bypass `AzureServices` while knowledge search is on, so the Search identity can call the text embedding and chat deployments; still one workstation IPv4 |
 | Roles | Operators: Search Service Contributor and Search Index Data Contributor on Search, Cognitive Services User on the Foundry account. Search identity: Cognitive Services OpenAI User on the Foundry account (OpenAI models only) |
 | Outputs | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_NAME`, `AZURE_AI_MODELS_ENDPOINT`, `AZURE_EMBEDDING_DEPLOYMENT`, `AZURE_EMBEDDING_MODEL`, `AZURE_EMBEDDING_MODEL_VERSION`, `AZURE_TEXT_EMBEDDING_DEPLOYMENT`, `AZURE_TEXT_EMBEDDING_MODEL`, `AZURE_TEXT_EMBEDDING_MODEL_VERSION`; no keys |
-| Later phases | Knowledge source, knowledge base, toolbox connection, container registry, hosted agent and its Search Index Data Reader grant (#50); local page client (#51) |
-| Idle cost | Search Basic USD 0.101/hour in East US 2 (public retail price checked 2026-12-13), about USD 74/month; embeddings and agent runs per use |
+| Later phases | Knowledge source, knowledge base, toolbox connection, container registry, hosted agent and its Search Index Data Reader grant (#50); the side-by-side reader is the interface (#64, its chat #71, which replaces #51) |
+| Idle cost | Search Basic USD 0.101/hour in East US, the same as East US 2 (public retail price checked 2026-12-15), about USD 74/month; embeddings and agent runs per use |
 
 Preflight adds: `aiSearch` needs `aiFoundry`; for each embedding deployment a valid, distinct name,
 pinned model version (never `latest`) and positive capacity; the `basic`/`standard` tier. Model
 availability and quota are not prechecked (#59); each model keeps its one approved SKU (Global
 Standard for the image model, regional Standard for the text model, never a fallback).
+
+## Side-by-side reader (planned, nothing provisioned)
+
+Issue #64, decision [ADR 0003](../docs/decisions/0003-side-by-side-reader.md). The reader runs on
+the workstation until its last phase. Each Azure change below has its own preview and approval.
+
+| Phase | Change in Azure |
+|---|---|
+| #65 to #69: decision, page text, batches, side-by-side view, editing | None |
+| #70: all text searchable | One outbound rule on Search's perimeter for the exact Foundry hosts Search is set up to call, built in Bicep, no wildcard. A new index |
+| #50: agent | A pinned chat deployment for the knowledge base (in the main account if a supported model is offered there), the knowledge base, the hosted agent and its read-only role on Search |
+| #71 to #73: chat, learning, whole document | None expected |
+| #74: Azure hosting | Container Apps, registry, managed identity, private Blob Storage, Entra sign-in. Its network is decided then |
+
+Risks to clear, each on synthetic content first: Search's outbound path (documented, not tested), the
+identity and network path of the agent, and what the governance policy's logs keep of agent
+conversations.
+
+To clean up: a second network perimeter in East US 2 has two inbound rules and no resource attached.
+It was left by the failed East US 2 attempt (PR #61). It protects nothing and can be deleted, with
+its own approval.
+
+Plan review, 2026-12-15, before the decision was written. Findings and what was done: the new rules
+must not be presented as current before their phase is merged (both are stated side by side); the
+agent's approval can't be bound to pages (it names the set of documents); enforcing a perimeter on
+Foundry would change every caller of the account (the outbound rule was chosen instead).
 
 ## Target
 
@@ -139,6 +167,10 @@ do not rewrite history.
   current public IPv4 (re-verified that day). Leave the two monitoring resources as recorded
   under the monitoring exception: Azure Monitor cannot take IP rules, and disabling public
   ingestion or query was offered and declined.
+- 2026-12-15, owner: the side-by-side reader (#64) runs on the workstation first and in Azure
+  last; all text read is searchable and marked as reviewed or not; a save is an approval by that
+  person; chat uses the Foundry hosted agent. The technical choices that follow are in
+  ADR 0003, accepted by the owner the same day.
 
 ## Public exceptions and risks
 
@@ -222,6 +254,8 @@ not waive any of them.
   dedicated RG, East US 2, workstation-IPv4-restricted public AI endpoints.
 - 2026-10-29: user selected "Approve this plan (Recommended)" for the concrete
   inventory/model/implementation and subsequent validated scoped deployment.
+- Missing: this section has no entry for the provisioning of knowledge search (by 2026-12-14, PR #61).
+  The owner is asked to confirm it in the PR of #65; nothing is recorded on their behalf.
 
 ## Evidence
 
@@ -502,4 +536,14 @@ after deployment. A successful preview is not a deployment or recognition-qualit
     variable; GSA and VPN off, egress matched), approval naming the second account. Completed
     in one pass, 186 s, 64,652 prompt and 4,421 completion tokens, one DI page with the add-on;
     no 429. Not checked against billing.
+- By 2026-12-14: knowledge search provisioned (#60, recorded in PR #61). A first `azd provision`
+  failed on Search capacity in East US 2; the second, with `AZURE_SEARCH_LOCATION=eastus`, succeeded.
+- 2026-12-15: read-only check through Azure Resource Manager; nothing was changed.
+  - Search: Basic, East US, succeeded, keys disabled, semantic ranker `free`, `SecuredByPerimeter`.
+  - Perimeter in East US: Search associated, `Enforced`, two inbound rules (workstation,
+    subscription), no outbound rule. Perimeter in East US 2: the same two rules, no association.
+  - Main Foundry account: `knowledge-text-embedding` and `knowledge-embedding` succeeded with the
+    versions, SKUs and capacities above; bypass `AzureServices`. Second account: bypass `None`.
+    Both, and Document Intelligence: default Deny, one IP rule, keys disabled.
+  - No GPT-5.x deployment exists, which the knowledge base's released API needs (#50).
 

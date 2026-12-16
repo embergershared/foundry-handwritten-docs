@@ -90,6 +90,10 @@ cleanup attestations. Inspect the new review, then supply fresh approvals. It ne
 silently reapproves changed text. Do not edit `analysis.json` to bypass a safety finding.
 Analysis changes require fresh review and invalidate existing approval hashes.
 
+The side-by-side reader will save one line at a time and keep a saved text approved across runs (#69,
+[ADR 0003](decisions/0003-side-by-side-reader.md)). Export's gate does not change: fresh bindings and
+a separate cleanup inspection. Until then, the rules above apply.
+
 **PowerShell (workstation), repository root:**
 
 ```powershell
@@ -664,7 +668,8 @@ but they are not available in the subscription used for this PoC.
 `handwritten_docs.index` puts one analysed PDF's **approved** readings into the Azure AI Search
 index of knowledge search (#46, [ADR 0002](decisions/0002-knowledge-search.md)); it needs the
 `aiSearch` feature provisioned. It runs on the workstation, pushes records and never uses an
-indexer.
+indexer. It will hold all the text read, marked as reviewed or not, with the reader's phase 6 (#70,
+[ADR 0003](decisions/0003-side-by-side-reader.md)); today it takes approved readings only.
 
 What becomes a record (built offline by `corpus.py`, no network):
 

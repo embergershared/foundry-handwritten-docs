@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Decision record 0003 for the side-by-side reader (scan and editable text together, search, chat with
+  citations): local first, all text searchable and marked as reviewed or not, a saved text that stays
+  approved across runs, and one dated approval for the running app's calls. Documents only: nothing
+  changes yet in the tools. The deployment plan now records Search as provisioned (#65).
 - Comparison page (`python -m handwritten_docs compare`, offline): two or more recorded runs of the
   same PDF side by side, each line's crop with every vision model's reading and Document
   Intelligence's, differences marked, filtered by page, result, run or text. With a corrected label

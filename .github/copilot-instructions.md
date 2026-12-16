@@ -220,6 +220,24 @@ native vectorizer), a Global Standard `Cohere-Embed-V5-Pro` deployment for crop 
 one documented global exception), Foundry bypass `AzureServices`, Cognitive Services User for operators and Cognitive Services
 OpenAI User (least privilege) for the Search identity. Only approved readings are indexed, pushed from the workstation; retrieval
 never feeds a recognition request or reading.
+**Side-by-side reader** (#64, `docs/decisions/0003-side-by-side-reader.md`): decided, built in phases.
+Until a phase is merged the present rule holds; the PR that builds it updates this file.
+- Web app (#68): Starlette and uvicorn with plain HTML, CSS and JavaScript, no front-end build. It is
+  its own entry point, listens on 127.0.0.1 only, and `cli.py` never imports it. Document text and
+  agent answers are always escaped; logs never hold text, questions, answers or names.
+- Store (#66, #69): one JSON file per page with a version number and an append-only history, in
+  ignored `local-data/`. A save made from an older version is refused, never merged silently.
+- Saved text (#69): stays approved after a new run when the source PDF and the place on the page are
+  the same; a line with no single match is listed for a person. This is for text only: export keeps
+  its fresh binding, and a save never sets `cleanup_reviewed`.
+- Search (#70): all text is indexed and marked reviewed or not, instead of approved readings only.
+  Never show or count an unreviewed reading as approved.
+- Live calls of the app (#69 to #71): one standing approval file, per service and document, with an
+  end date, checked at startup and before every call. It never covers recognition, the first
+  indexing of a document, or a deployment.
+- Search reaches Foundry through one outbound perimeter rule for the exact hosts it calls (#70), no
+  wildcard.
+
 See `docs/handwriting-azure.md`. The current public exception requires one approved
 workstation IPv4, ACL default Deny/bypass None and Entra-only access. AI private
 endpoints are not composed. Grant OpenAI User at account scope, Azure AI User at
