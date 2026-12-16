@@ -1,7 +1,7 @@
 # 0003: A side-by-side reader, local first, over all the text read
 
 - **Date:** 2026-12-15
-- **Status:** proposed
+- **Status:** accepted by the owner, 2026-12-15
 - **Issue:** #64 (phase 1: #65)
 
 ## Overview
@@ -20,9 +20,9 @@ corrections, search, and a chat whose citations open the cited spot.
 | Text side | A typed copy of the page, each line where it sits on the scan |
 | First content | A section of 20 to 40 consecutive pages, then the whole document |
 
-**Proposed here, accepted when this record's PR is merged**
+**Technical choices, accepted by the owner on 2026-12-15**
 
-| Topic | Proposal | Built in |
+| Topic | Choice | Built in |
 |---|---|---|
 | Web stack | Starlette and uvicorn, with plain HTML, CSS and JavaScript; no front-end build | #68 |
 | Store | One JSON file per page with a version number, plus an append-only history | #66, #69 |

@@ -77,7 +77,7 @@ its own approval.
 Plan review, 2026-12-15, before the decision was written. Findings and what was done: the new rules
 must not be presented as current before their phase is merged (both are stated side by side); the
 agent's approval can't be bound to pages (it names the set of documents); enforcing a perimeter on
-Foundry would change every caller of the account (the outbound rule is proposed instead).
+Foundry would change every caller of the account (the outbound rule was chosen instead).
 
 ## Target
 
@@ -169,8 +169,8 @@ do not rewrite history.
   ingestion or query was offered and declined.
 - 2026-12-15, owner: the side-by-side reader (#64) runs on the workstation first and in Azure
   last; all text read is searchable and marked as reviewed or not; a save is an approval by that
-  person; chat uses the Foundry hosted agent. The technical choices that follow are proposed in
-  ADR 0003 and accepted with its PR.
+  person; chat uses the Foundry hosted agent. The technical choices that follow are in
+  ADR 0003, accepted by the owner the same day.
 
 ## Public exceptions and risks
 
