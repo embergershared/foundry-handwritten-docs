@@ -231,7 +231,8 @@ Until a phase is merged the present rule holds; the PR that builds it updates th
   one line, or the build fails; one named run per page, never mixed; a page keeps its line IDs while
   it keeps its run (#69 carries them across runs). It checks source, evidence and geometry, never
   library versions. The vision reading comes from the evidence, never from DI's text. Its settings are
-  `DocumentSettings`, not `Settings`.
+  `DocumentSettings`, not `Settings`. The repeated-word check over all pages is in `repeats.json`,
+  worked out again at each build, never in the page files.
 - Saved text (#69): stays approved after a new run when the source PDF and the place on the page are
   the same; a line with no single match is listed for a person. This is for text only: export keeps
   its fresh binding, and a save never sets `cleanup_reviewed`.
@@ -256,8 +257,15 @@ Live calls happen only in the separate, opt-in `handwritten_docs.recognize` stag
 an approval file with one exact grant per service, reads its targets from environment
 variables in `config.py`, never resends an ambiguous paid request, and writes every page's
 `local_review` unattested. Keep `cli.py` free of any import of `services`, `recognize`,
-`index`, `openai`, `httpx`, `azure.identity` or `azure.search` (a test checks it). The vision response model must stay
+`batch`, `index`, `openai`, `httpx`, `azure.identity` or `azure.search` (a test checks it). The vision response model must stay
 valid for strict structured outputs (no free-form dicts, length limits or defaults).
+Long documents go through `batch.py` (also live and opt-in; plan only without `--start`): one
+finished run per page, written once, so a later page never changes another page's run ID. A page's
+own problem skips it; a problem every page would meet (refused access, disk, repeated service
+failures) ends the run. Reports and logs use fixed wording, never an error's message. Its settings
+and dated list prices (`BatchSettings`, `config.py`) stay out of `Settings` and of the page keys. A
+request refused with a 4xx, or with no sign-in token, was not accepted and leaves no marker; any
+other Document Intelligence submission or lost vision answer does.
 **The vision pass is a required step:** every unit (`units.py`: each DI line, whatever
 its handwriting label, and each missed-ink spot) is read in its own request, and a page is
 finished only when every unit has an answer (EMPTY counts). Never add a setting that turns

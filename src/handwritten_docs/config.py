@@ -189,6 +189,34 @@ class ServiceSettings(BaseModel):
         return data
 
 
+class BatchSettings(BaseModel):
+    """Reading a long document (batch.py). Kept out of Settings and of the page keys."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    # A service failure on this many pages in a row stops the run: the network or the service is
+    # down, and each further page could be left with a request whose outcome is unknown.
+    max_service_failures: int = Field(default=3, ge=1, le=20)
+    # The estimate shown before a start: averages of the seven pages read with the default model
+    # and profile on 2026-12-13 (574 units), and their densest page. A unit is a line or a mark.
+    units_per_page: int = Field(default=82, ge=1)
+    dense_units_per_page: int = Field(default=133, ge=1)
+    seconds_per_unit: float = Field(default=2.2, gt=0)
+    prompt_tokens_per_unit: int = Field(default=750, ge=1)
+    completion_tokens_per_unit: int = Field(default=55, ge=1)
+
+
+# USD list prices, pay as you go, from https://prices.azure.com/api/retail/prices on 2026-12-17.
+# An estimate for a person to agree to, never the bill: offers, taxes and cached input are not in
+# it. Document Intelligence S0, per page: "Pre-built Pages" (layout) and "Add-on for Pages".
+LAYOUT_PAGE_PRICE = 10 / 1000
+ADD_ON_PAGE_PRICE = 6 / 1000
+# Vision models, per token (input, output): US Data Zone Standard, short context, US regions. A
+# model without a price here is read all the same; its cost is then shown as not known.
+VISION_TOKEN_PRICES: dict[str, tuple[float, float]] = {
+    "gpt-6.2-sol": (2.2 / 1_000_000, 11.0 / 1_000_000),
+}
+
+
 # The azd environment exposes these names as provisioning outputs; the vision endpoint and
 # deployment are read from the outputs the selected vision model names (VISION_MODELS).
 SERVICE_ENVIRONMENT = {

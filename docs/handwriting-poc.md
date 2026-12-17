@@ -133,11 +133,13 @@ Set-Location <repository-root>
 | File | Holds |
 |---|---|
 | `document.json` | Title, source hash, and every page of the PDF with its size, image hash and whether it was read |
+| `repeats.json` | The repeated-word check over every page read: the lines flagged and the spellings offered |
 | `pages\0005.png` | The page's image, 200 dpi (`--image-dpi`); pages not read yet have one too |
 | `pages\0005.json` | The page's lines in reading order, its version number, and the run, model and profile they come from |
 
 A run folder needs its `analysis.json` and the `evidence.json` it was made from. Run the command again
-with more runs to add pages; `--title` is then optional. Pages already in the document stay as they are.
+with more runs to add pages; `--title` is then optional. A folder of `handwritten_docs.batch` counts
+as all its finished pages. Pages already in the document stay as they are.
 
 - **Each line** has an ID, kept while the page keeps its run (#69 carries it to another run), its box,
   its text, both readings, the alternatives, the reasons it was flagged, its table cells and its
@@ -155,6 +157,9 @@ with more runs to add pages; `--title` is then optional. Pages already in the do
   characters of the run ID the message shows; the lines above it say which `--run` each ID is. A page
   already in the document counts as a run, and a page with reviewed lines does not change run until
   #69 can move them.
+- **The repeated-word check** covers the whole document, not one run, and is worked out again at
+  each build. It stays out of the page files, so adding a page never changes another one. It only
+  flags, and leaves reviewed lines alone.
 - A library upgrade does not stop a recorded run from being used: the source, the evidence and the page
   size are checked, not package versions. Export keeps its stricter gate.
 - A `review.json` is not read: decisions made there do not appear in the document.
@@ -425,6 +430,42 @@ run stops instead of sending it again. Check the service usage first, then delet
 deliberately. `evidence.json`
 records page counts, token totals and seconds per page, but no endpoint or tenant ID.
 Logs never contain endpoints, tenant IDs, file names or document text.
+
+#### Reading a long document
+
+`handwritten_docs.batch` reads a page range of any length with the same two services, one page after
+the other, and resumes after a stop. Without `--start` it only shows the plan (pages, expected time,
+list-price cost, whether the approval covers every page): no connection is opened. Use the settings,
+sign-in, approval file and network checks of the section above.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+.venv\Scripts\python -m handwritten_docs.batch local-data\<file>.pdf --pages 41-70 --authorization local-data\approval.json --output artifacts\<section>
+.venv\Scripts\python -m handwritten_docs.batch local-data\<file>.pdf --pages 41-70 --authorization local-data\approval.json --output artifacts\<section> --start
+.venv\Scripts\python -m handwritten_docs document local-data\<file>.pdf --run artifacts\<section> --title "<title>" --output local-data\documents\<name>
+```
+
+- **One finished run per page** (`runs\0041\`, with `evidence.json` and `analysis.json`), so a page
+  read later never changes the runs around it. `document --run` takes the whole folder.
+- **Run the same command again** after any stop: pages already read are kept, and only missing
+  requests are sent. Run one command at a time per folder.
+- **To stop, press Ctrl+C once:** it stops after the current request and nothing is left open. A second
+  Ctrl+C stops at once and can leave that request without a known outcome.
+- **A page that fails is reported and skipped:** too many lines, content the service refuses, an
+  unreadable page, or a request whose answer never came. That last one is never sent again by itself:
+  check the service usage, delete its marker (`*-submission.json` or `page-<n>-di-operation.json` in
+  `recognition\`), then run the command again.
+- **The run ends early** when every page would fail the same way: refused access (sign-in, VPN, roles),
+  a local disk error, or a service failure on three pages in a row (`max_service_failures`).
+- **One folder, one way of reading:** another PDF, model, profile or setting needs a new folder.
+- `report.json` holds counts, tokens, time, list-price cost and the reason of each failed page, never
+  document text. Usage counts the part a failed page used.
+
+The estimate uses the seven pages read with the default model and profile: 82 lines and marks a page on
+average, 133 on the densest. At the list prices of 2026-12-17 that is about 3 minutes and USD 0.20 a
+page: 30 pages take about 1 h 30 min and USD 6, 350 pages about 17 h 30 min and USD 70. List prices are
+not the bill. The pace comes from `vision_requests_per_minute` (30) and one request at a time.
 
 #### Comparing vision models side by side
 
