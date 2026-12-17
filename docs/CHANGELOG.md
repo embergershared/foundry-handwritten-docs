@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Editing in the side-by-side reader: click a line to correct or confirm it, with its crop and both readings
+  beside it; add a line nobody found by drawing its box; say nothing is written there; bring back any earlier
+  version. Saves carry the reviewer's name (`HANDWRITTEN_DOCS_REVIEWER` or the Azure CLI's sign-in), refuse
+  to overwrite a newer one, and stay approved when a page is read again; one whose place changed is listed
+  for a person. `review-report --document` makes `review.json` from them, and `backup-saves` and
+  `restore-saves` copy them. Once a line is saved, older versions can't open the folder (#69).
 - Side-by-side reader (`python -m handwritten_docs.reader`): a local, read-only page with each scan next to
   its typed copy, scrolling together, each line at its place. It has zoom, a status filter, the next line not
   reviewed, and links that open an exact page and lines. It listens on this computer only (#68).
