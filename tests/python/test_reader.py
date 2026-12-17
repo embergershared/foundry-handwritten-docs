@@ -318,6 +318,13 @@ def test_a_save_answers_with_the_page_and_shows_everywhere(editor: TestClient) -
     assert [v["state"]["text"] for v in versions] == ["Left of a pair", "Corrected"]
 
 
+def test_a_line_where_nothing_is_written_shows_no_ink(editor: TestClient) -> None:
+    request = {"action": "nothing", "line": line_id(1, 5), "version": 1}
+    page = editor.post(EDITS, json=request, headers=OWN).json()
+    line = next(line for line in page["lines"] if line["id"] == line_id(1, 5))
+    assert (line["text"], line["state"], line["picture"]) == ("", "reviewed", False)
+
+
 def test_the_second_save_of_a_line_is_refused_with_the_newer_text(editor: TestClient) -> None:
     editor.post(EDITS, json=saved("First"), headers=OWN)
     answer = editor.post(EDITS, json=saved("Second"), headers=OWN)

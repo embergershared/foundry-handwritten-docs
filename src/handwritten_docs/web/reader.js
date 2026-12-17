@@ -681,6 +681,7 @@ function showNewer(mine, page) {
     + "field: save again to replace theirs, or press Escape to keep it.";
   mine.status.textContent = about(newer, mine.row.entry.page);
   mine.line = newer;
+  mine.isNew = false; // a new line whose answer was lost is there already: correct it from now on
 }
 
 // Earlier versions of the line being edited
@@ -826,7 +827,9 @@ function acceptBox() {
   scroller.classList.remove("drawing");
   byId("add").setAttribute("aria-pressed", "false");
   say("");
-  const tenths = box.map((edge) => Math.round(edge * 10) / 10);
+  // To a tenth of a point, and still on the page, whose size has more decimals.
+  const tenths = box.map((edge, at) => Math.min(Math.round(edge * 10) / 10,
+    at % 2 ? row.entry.height : row.entry.width));
   openEditor(row, { state: "new", id, box: tenths, text: "" });
 }
 
