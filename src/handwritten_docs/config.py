@@ -193,8 +193,8 @@ class BatchSettings(BaseModel):
     """Reading a long document (batch.py). Kept out of Settings and of the page keys."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    # A service failure on this many pages in a row stops the run: the network or the service is
-    # down, and each further page could be left with a request whose outcome is unknown.
+    # A service failure on this many pages in a row stops the run: the service is down or accepts
+    # none of the requests, and each further page could cost or be left with an unknown outcome.
     max_service_failures: int = Field(default=3, ge=1, le=20)
     # The estimate shown before a start: averages of the seven pages read with the default model
     # and profile on 2026-12-13 (574 units), and their densest page. A unit is a line or a mark.
@@ -228,6 +228,7 @@ SERVICE_OPTIONS = {
     "recognition_profile": "HANDWRITTEN_DOCS_RECOGNITION_PROFILE",
     "vision_model": "HANDWRITTEN_DOCS_VISION_MODEL",
     "page_profiles": "HANDWRITTEN_DOCS_PAGE_PROFILES",
+    "max_units_per_page": "HANDWRITTEN_DOCS_MAX_UNITS_PER_PAGE",
 }
 
 

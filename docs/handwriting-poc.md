@@ -441,6 +441,7 @@ sign-in, approval file and network checks of the section above.
 **PowerShell (workstation), repository root:**
 
 ```powershell
+Set-Location <repository-root>
 .venv\Scripts\python -m handwritten_docs.batch local-data\<file>.pdf --pages 41-70 --authorization local-data\approval.json --output artifacts\<section>
 .venv\Scripts\python -m handwritten_docs.batch local-data\<file>.pdf --pages 41-70 --authorization local-data\approval.json --output artifacts\<section> --start
 .venv\Scripts\python -m handwritten_docs document local-data\<file>.pdf --run artifacts\<section> --title "<title>" --output local-data\documents\<name>
@@ -457,7 +458,11 @@ sign-in, approval file and network checks of the section above.
   check the service usage, delete its marker (`*-submission.json` or `page-<n>-di-operation.json` in
   `recognition\`), then run the command again.
 - **The run ends early** when every page would fail the same way: refused access (sign-in, VPN, roles),
-  a local disk error, or a service failure on three pages in a row (`max_service_failures`).
+  a local disk error, or a service failure on three pages in a row (`max_service_failures`). When the
+  service was down, those pages can each be left with a request to clear by hand, as above.
+- **A page over `max_units_per_page`** (150 lines and marks) is skipped after its Document Intelligence
+  page is billed. Read it into a new folder with `HANDWRITTEN_DOCS_MAX_UNITS_PER_PAGE` set higher, 200 at
+  most (the analysis limit), then give both folders to `document` with two `--run` options.
 - **One folder, one way of reading:** another PDF, model, profile or setting needs a new folder.
 - `report.json` holds counts, tokens, time, list-price cost and the reason of each failed page, never
   document text. Usage counts the part a failed page used.

@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from azure.core.exceptions import ClientAuthenticationError, HttpResponseError
-from openai import APIConnectionError
+from openai import APIConnectionError, AsyncOpenAI, BadRequestError
 from pypdf import PdfReader, PdfWriter
 from test_recognize import (
     DI_ENDPOINT,
@@ -43,7 +43,13 @@ from handwritten_docs.batch import (
     read_pages,
     run_folder,
 )
-from handwritten_docs.config import BatchSettings, DocumentSettings, ServiceSettings, Settings
+from handwritten_docs.config import (
+    BatchSettings,
+    DocumentSettings,
+    ServiceSettings,
+    Settings,
+    load_service_settings,
+)
 from handwritten_docs.demo import generate
 from handwritten_docs.document import (
     Document,
@@ -298,6 +304,43 @@ def test_service_failures_page_after_page_stop_the_run(case: tuple) -> None:
     report = read(source, fakes, output, "1-9")
     assert report.stopped == "the service failed on 3 pages in a row"
     assert (report.read, report.failed, report.not_reached) == (1, 5, 3)
+    # A 503 may have been accepted: those pages wait for a person, and only those.
+    again = read(source, fakes, output, "1-9")
+    held = [outcome.page for outcome in again.pages if "never came" in outcome.reason]
+    assert (held, again.read, again.stopped) == ([1, 2, 4, 5, 6], 4, "")
+
+
+def test_requests_the_service_never_accepts_stop_the_run(case: tuple) -> None:
+    source, fakes, output = case
+    response = httpx.Response(400, request=httpx.Request("POST", OPENAI_ENDPOINT))
+    fakes.parse.side_effect = BadRequestError(
+        "synthetic", response=response, body={"code": "unsupported_parameter"}
+    )
+    report = read(source, fakes, output, "1-9")
+    assert report.stopped == "the service failed on 3 pages in a row"
+    assert (report.failed, report.not_reached, report.usage.layout_pages) == (3, 6, 3)
+    assert not list(output.rglob("*-submission.json"))
+
+
+def test_a_lost_sign_in_reaches_the_stage_as_such() -> None:
+    """The real client hands a failing token provider's error through, with nothing sent."""
+
+    async def no_token() -> str:
+        raise ClientAuthenticationError("synthetic: no token")
+
+    async def call() -> None:
+        async with AsyncOpenAI(
+            base_url=OPENAI_ENDPOINT, api_key=no_token, max_retries=0
+        ) as client:
+            await client.beta.chat.completions.parse(model="m", messages=[])
+
+    with pytest.raises(ClientAuthenticationError):
+        asyncio.run(call())
+
+
+def test_the_line_limit_is_a_setting(command: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HANDWRITTEN_DOCS_MAX_UNITS_PER_PAGE", "200")
+    assert load_service_settings().max_units_per_page == 200
 
 
 def test_a_folder_takes_one_pdf_read_one_way(case: tuple) -> None:

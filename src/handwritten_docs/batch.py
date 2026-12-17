@@ -60,8 +60,6 @@ REPORT_FILE = "report.json"
 
 # The service refuses this caller or target: every other page would be refused too.
 STOPPING_STATUS = frozenset({401, 403, 404})
-# The service refuses this page's content.
-PAGE_STATUS = frozenset({400, 413, 415, 422})
 UNKNOWN_OUTCOME = (
     "a request was sent and its answer never came; check the service usage, then delete its "
     "marker in the recognition folder"
@@ -377,10 +375,10 @@ async def read_pages(
                 except (AzureError, OpenAIError) as error:
                     failed(number, error)
                     status = getattr(error, "status_code", None)
-                    if status in PAGE_STATUS:
-                        continue
                     if status in STOPPING_STATUS or isinstance(error, ClientAuthenticationError):
                         return "the service refused access; check sign-in, VPN and roles"
+                    # Refused content counts too: a request the service never accepts would
+                    # otherwise fail every page, each after its page read is billed.
                     failures_in_a_row += 1
                     if failures_in_a_row >= options.max_service_failures:
                         return f"the service failed on {failures_in_a_row} pages in a row"
