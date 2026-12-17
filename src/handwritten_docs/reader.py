@@ -34,7 +34,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import ReaderSettings, Settings, load_settings
 from .controls import CONTROLS_CSS, CONTROLS_SCRIPT, multi_select
-from .document import (
+from .models import Box
+from .pages import (
     REVIEWED,
     SHORT_ID,
     UNREVIEWED,
@@ -44,12 +45,11 @@ from .document import (
     PageText,
     image_file,
     load_document,
-    load_page,
     load_repeats,
     page_file,
 )
-from .models import Box
 from .report import CSS, THEME_SCRIPT
+from .saves import load_page
 
 LOGGER = logging.getLogger(__name__)
 

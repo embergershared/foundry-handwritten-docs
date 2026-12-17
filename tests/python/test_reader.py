@@ -14,7 +14,8 @@ from starlette.testclient import TestClient
 
 from handwritten_docs import reader
 from handwritten_docs.config import ReaderSettings, Settings
-from handwritten_docs.document import (
+from handwritten_docs.models import Box
+from handwritten_docs.pages import (
     Document,
     DocumentError,
     Line,
@@ -25,7 +26,6 @@ from handwritten_docs.document import (
     image_file,
     page_file,
 )
-from handwritten_docs.models import Box
 from handwritten_docs.reader import Library, create_app, places
 from handwritten_docs.storage import digest, file_hash, write_json
 
