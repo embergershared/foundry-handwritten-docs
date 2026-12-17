@@ -16,9 +16,9 @@ Scanned forms and engineering sheets often mix printed text with handwriting. Th
 tests how Azure Document Intelligence and a vision model in Microsoft Foundry read that
 handwriting, and replaces it with typed text only where that is provably safe:
 
-- **Local CLI** (`src/handwritten_docs/`): `inspect`, `analyze`, `review-report` and `export`
-  stages. It works offline on recorded recognition evidence, binds every approval to the exact
-  source and proposal, keeps signatures, drawings and overlapping ink unchanged, and writes a
+- **Local CLI** (`src/handwritten_docs/`): `inspect`, `analyze`, `review-report`, `export` and
+  `document` stages. It works offline on recorded recognition evidence, binds every approval to the
+  exact source and proposal, keeps signatures, drawings and overlapping ink unchanged, and writes a
   separate derived PDF. See [docs/handwriting-poc.md](docs/handwriting-poc.md).
 - **No real documents in git:** only synthetic fixtures; real files and outputs stay in the
   ignored `local-data/` and `artifacts/` folders. Live Azure processing is separately gated.

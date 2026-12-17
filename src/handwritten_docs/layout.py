@@ -125,6 +125,19 @@ def find_table_of_contents(raw: dict[str, Any], geom: Geometry) -> TableOfConten
     return None
 
 
+def cells_of(table: dict[str, Any], word: Word) -> list[dict[str, Any]]:
+    """The cells of a DI table whose spans hold a word."""
+    return [
+        cell
+        for cell in table.get("cells", [])
+        if any(
+            span["offset"] <= word.offset
+            and word.offset + word.length <= span["offset"] + span["length"]
+            for span in cell.get("spans", [])
+        )
+    ]
+
+
 def place(
     toc: TableOfContents, words: list[Word], word_indexes: list[int], box: Box
 ) -> Placement | None:
@@ -136,16 +149,7 @@ def place(
     if word_indexes:
         found = set()
         for i in word_indexes:
-            word = words[i]
-            cells = [
-                cell
-                for cell in toc.table.get("cells", [])
-                if any(
-                    span["offset"] <= word.offset
-                    and word.offset + word.length <= span["offset"] + span["length"]
-                    for span in cell.get("spans", [])
-                )
-            ]
+            cells = cells_of(toc.table, words[i])
             if len(cells) != 1:
                 return None
             found.add((cells[0]["rowIndex"], cells[0]["columnIndex"]))

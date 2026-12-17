@@ -227,6 +227,11 @@ Until a phase is merged the present rule holds; the PR that builds it updates th
   agent answers are always escaped; logs never hold text, questions, answers or names.
 - Store (#66, #69): one JSON file per page with a version number and an append-only history, in
   ignored `local-data/`. A save made from an older version is refused, never merged silently.
+  `document.py` (CLI stage `document`, offline) builds it from finished runs: every word in exactly
+  one line, or the build fails; one named run per page, never mixed; a page keeps its line IDs while
+  it keeps its run (#69 carries them across runs). It checks source, evidence and geometry, never
+  library versions. The vision reading comes from the evidence, never from DI's text. Its settings are
+  `DocumentSettings`, not `Settings`.
 - Saved text (#69): stays approved after a new run when the source PDF and the place on the page are
   the same; a line with no single match is listed for a person. This is for text only: export keeps
   its fresh binding, and a save never sets `cleanup_reviewed`.
