@@ -299,6 +299,8 @@ def test_the_command_reports_a_refusal_without_names_or_text(
         assert main([*command, "--run", str(other)]) == 1
         assert main(command) == 0
     assert "page 1 is in several runs" in caplog.text
+    short = read_json(other / "analysis.json", LIMIT)["run_id"][:7]
+    assert f"Run 2 of 2 is {short}" in caplog.text
     for private in ("Secret title", FIRST, HEADING, source.name, str(tmp_path)):
         assert private not in caplog.text
     assert load_document(out, LIMIT).image_dpi == 72

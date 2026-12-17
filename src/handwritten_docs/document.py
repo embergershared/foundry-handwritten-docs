@@ -53,7 +53,10 @@ class Cell(Record):
 
 
 class Line(Record):
-    """One place on the page and its text. `id` is given once, then kept in the page file."""
+    """One place on the page and its text.
+
+    `id` is given once and kept in the page file for as long as the page keeps its run.
+    """
 
     id: str = Field(pattern=r"^[a-f0-9]{24}$")
     annotation_id: str = Field(pattern=r"^[a-f0-9]{24}$")
@@ -478,6 +481,17 @@ def build_document(
     }
     runs = [load_finished_run(folder, source_sha256, limit) for folder in run_folders]
     by_id = {run.reference.run_id: run for run in runs}
+    for position, run in enumerate(runs, start=1):
+        # So a run named in a refusal can be matched to its --run option; never the folder name.
+        LOGGER.info(
+            "Run %d of %d is %s: %s, %s, pages %s",
+            position,
+            len(runs),
+            run.reference.run_id[:SHORT_ID],
+            run.reference.vision_model,
+            run.reference.recognition_profile,
+            ", ".join(str(p.geometry.page) for p in run.analysis.pages),
+        )
     selected = choose_runs(
         runs,
         {number: text.run.run_id for number, text in stored.items()},

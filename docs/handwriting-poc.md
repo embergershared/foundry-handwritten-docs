@@ -117,6 +117,50 @@ local data, not a tamper-proof signature/audit system. Hash binding prevents acc
 stale approval; it does not defend against an operator deliberately rewriting all records.
 Use a private working directory with appropriate local access controls and retention.
 
+### Document for the reader
+
+The side-by-side reader ([ADR 0003](decisions/0003-side-by-side-reader.md)) shows one text version
+per page, whatever run it was read in. `document` builds it from finished runs of one PDF. It is
+offline and never changes a run.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+.venv\Scripts\python -m handwritten_docs document local-data\<file>.pdf --run artifacts\<run-a> --run artifacts\<run-b> --title "<title>" --output local-data\documents\<name>
+```
+
+| File | Holds |
+|---|---|
+| `document.json` | Title, source hash, and every page of the PDF with its size, image hash and whether it was read |
+| `pages\0005.png` | The page's image, 200 dpi (`--image-dpi`); pages not read yet have one too |
+| `pages\0005.json` | The page's lines in reading order, its version number, and the run, model and profile they come from |
+
+A run folder needs its `analysis.json` and the `evidence.json` it was made from. Run the command again
+with more runs to add pages; `--title` is then optional. Pages already in the document stay as they are.
+
+- **Each line** has an ID, kept while the page keeps its run (#69 carries it to another run), its box,
+  its text, both readings, the alternatives, the reasons it was flagged, its table cells and its
+  status, `unreviewed` at first. The vision reading is the model's own answer: empty where it looked
+  and saw nothing, `null` where it gave none.
+- **Every word is in exactly one line.** A page where a word is missing or repeated stops the build
+  before anything is written. Runs from the first versions of the vision pass fail this check: read
+  those pages again.
+- **Ink nobody could read** is a line with no text, at its place.
+- **Reading order** is Document Intelligence's, with each table as one block, cells row by row. A line
+  across several cells keeps them all and is read in the first. Unread ink comes after the line just
+  before it on the page: to its left, else the closest above; a mark beside a table comes after the
+  whole table. This is a rule of position, not a reading.
+- **A page held by two runs** stops the build until one is named: `--use 5=<run>`, with at least seven
+  characters of the run ID the message shows; the lines above it say which `--run` each ID is. A page
+  already in the document counts as a run, and a page with reviewed lines does not change run until
+  #69 can move them.
+- A library upgrade does not stop a recorded run from being used: the source, the evidence and the page
+  size are checked, not package versions. Export keeps its stricter gate.
+- A `review.json` is not read: decisions made there do not appear in the document.
+
+The folder holds document text and page images: keep it in ignored `local-data/`.
+
 ## Conservative replacement policy
 
 | Gate | Effect |
@@ -739,47 +783,6 @@ foreach ($name in 'AZURE_TENANT_ID', 'AZURE_SEARCH_ENDPOINT', 'AZURE_OPENAI_ENDP
 }
 .venv\Scripts\python -m handwritten_docs.index local-data\<file>.pdf --analysis artifacts\<run>\analysis.json --review artifacts\<run>\review.json --authorization local-data\index-approval.json --output artifacts\<run>
 ```
-
-### Document for the reader
-
-The side-by-side reader ([ADR 0003](decisions/0003-side-by-side-reader.md)) shows one text version
-per page, whatever run it was read in. `document` builds it from finished runs of one PDF. It is
-offline and never changes a run.
-
-**PowerShell (workstation), repository root:**
-
-```powershell
-Set-Location <repository-root>
-.venv\Scripts\python -m handwritten_docs document local-data\<file>.pdf --run artifacts\<run-a> --run artifacts\<run-b> --title "<title>" --output local-data\documents\<name>
-```
-
-| File | Holds |
-|---|---|
-| `document.json` | Title, source hash, and every page of the PDF with its size, image hash and whether it was read |
-| `pages\0005.png` | The page's image, 200 dpi (`--image-dpi`); pages not read yet have one too |
-| `pages\0005.json` | The page's lines in reading order, its version number, and the run, model and profile they come from |
-
-A run folder needs its `analysis.json` and the `evidence.json` it was made from. Run the command again
-with more runs to add pages; `--title` is then optional. Pages already in the document stay as they are.
-
-- **Each line** has a lasting ID, its box, its text, both readings, the alternatives, the reasons it
-  was flagged, its table cells and its status, `unreviewed` at first. The vision reading is the
-  model's own answer: empty where it looked and saw nothing, `null` where it gave none.
-- **Every word is in exactly one line.** A page where a word is missing or repeated stops the build
-  before anything is written. Runs from the first versions of the vision pass fail this check: read
-  those pages again.
-- **Ink nobody could read** is a line with no text, at its place.
-- **Reading order** is Document Intelligence's, with each table as one block, cells row by row. A line
-  across several cells keeps them all and is read in the first. Unread ink comes after the line just
-  before it on the page: to its left, else the closest above.
-- **A page held by two runs** stops the build until one is named: `--use 5=<run>`, with at least seven
-  characters of the run ID the message shows. A page already in the document counts as a run, and a
-  page with reviewed lines does not change run until #69 can move them.
-- A library upgrade does not stop a recorded run from being used: the source, the evidence and the page
-  size are checked, not package versions. Export keeps its stricter gate.
-- A `review.json` is not read: decisions made there do not appear in the document.
-
-The folder holds document text and page images: keep it in ignored `local-data/`.
 
 ## Validation and empirical limitations
 
