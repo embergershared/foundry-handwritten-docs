@@ -222,9 +222,15 @@ OpenAI User (least privilege) for the Search identity. Only approved readings ar
 never feeds a recognition request or reading.
 **Side-by-side reader** (#64, `docs/decisions/0003-side-by-side-reader.md`): decided, built in phases.
 Until a phase is merged the present rule holds; the PR that builds it updates this file.
-- Web app (#68): Starlette and uvicorn with plain HTML, CSS and JavaScript, no front-end build. It is
-  its own entry point, listens on 127.0.0.1 only, and `cli.py` never imports it. Document text and
-  agent answers are always escaped; logs never hold text, questions, answers or names.
+- Web app (#68, `reader.py` and `web/`): Starlette and uvicorn with plain HTML, CSS and JavaScript, no
+  front-end build. It is its own entry point, listens on 127.0.0.1 only (never an option), and `cli.py`
+  never imports it; it imports no live module. Scripts and styles are files: the content security
+  policy allows nothing inline, so place elements through `element.style` and put text in with
+  `textContent`, never as markup. Endpoints are not `async` (they read files) and go through `guarded`,
+  which answers and logs in fixed words; logs never hold text, questions, answers, titles or names.
+  A link is `/documents/<id>#page=<n>&lines=<ids>`: search and chat use it. Sizes on a page are
+  multiples of `--pt` (one PDF point), so both sides stay the same; check a change at several zooms and
+  widths in the browser. Its settings are `ReaderSettings`, not `Settings`.
 - Store (#66, #69): one JSON file per page with a version number and an append-only history, in
   ignored `local-data/`. A save made from an older version is refused, never merged silently.
   `document.py` (CLI stage `document`, offline) builds it from finished runs: every word in exactly
@@ -257,7 +263,7 @@ Live calls happen only in the separate, opt-in `handwritten_docs.recognize` stag
 an approval file with one exact grant per service, reads its targets from environment
 variables in `config.py`, never resends an ambiguous paid request, and writes every page's
 `local_review` unattested. Keep `cli.py` free of any import of `services`, `recognize`,
-`batch`, `index`, `openai`, `httpx`, `azure.identity` or `azure.search` (a test checks it). The vision response model must stay
+`batch`, `index`, `reader`, `starlette`, `openai`, `httpx`, `azure.identity` or `azure.search` (a test checks it). The vision response model must stay
 valid for strict structured outputs (no free-form dicts, length limits or defaults).
 Long documents go through `batch.py` (also live and opt-in; plan only without `--start`): one
 finished run per page, written once, so a later page never changes another page's run ID. A page's
@@ -310,8 +316,9 @@ part of the unit key; with it off the request is unchanged. Changing a rule or t
 bumps `PROFILE_VERSION`.
 The comparison page (`compare.py`, CLI stage `compare`) is offline: it reads recorded runs'
 `evidence.json` and writes one HTML file, never a run. Without a label file it reports
-disagreement only, never which reading is right. Its filters are the page's shared helpers
-(`multi_select`, the text field with a clear button): reuse them for any new filter.
+disagreement only, never which reading is right. Filters come from
+`controls.py` (`multi_select`, `text_filter` with its clear button, and their script), shared with the
+reader: reuse them for any new filter.
 Quality comes first for this PoC: pick the most accurate option, and report the cost as
 information, not as a constraint. Change recognition defaults only on measured evidence;
 the profiles' scores are in `docs/handwriting-poc.md` ("Recognition inputs measured").
@@ -325,7 +332,9 @@ without original content streams, with retained OCR rebuilt once and replaced sp
 Use the project `.venv`: `.venv\Scripts\python -m pytest -q`,
 `.venv\Scripts\python -m ruff check .` and
 `.venv\Scripts\python -m ruff format --check .`. Resolve Python locks with
-`.venv\Scripts\python scripts\lock_requirements.py --min-age-days 8`, through
+`.venv\Scripts\python scripts\lock_requirements.py --min-age-days 8` (it refreshes every pin: for a new
+package, hold the present pins as constraints, since the PDF and Pydantic versions are part of saved
+analyses), through
 `https://packagefeedproxy.microsoft.io/pypi/simple/` only, with no age/feed bypass.
 
 ### Validation commands

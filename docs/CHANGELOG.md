@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Side-by-side reader (`python -m handwritten_docs.reader`): a local, read-only page with each scan next to
+  its typed copy, scrolling together, each line at its place. It has zoom, a status filter, the next line not
+  reviewed, and links that open an exact page and lines. It listens on this computer only (#68).
 - Batch reading (`python -m handwritten_docs.batch`, live and opt-in): a page range of any length is read
   page by page and resumes after a stop. Without `--start` it shows the pages, expected time, list-price
   cost and approval coverage, and sends nothing. A page that fails is reported and skipped. The

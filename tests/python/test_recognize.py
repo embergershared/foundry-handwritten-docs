@@ -556,9 +556,9 @@ def test_offline_stages_load_no_network_clients() -> None:
         "import handwritten_docs.cli, handwritten_docs.pipeline, handwritten_docs.demo,"
         " handwritten_docs.corpus, handwritten_docs.document;"
         "bad = [m for m in sys.modules if m.startswith(('openai', 'azure.identity',"
-        " 'azure.ai.documentintelligence', 'azure.search', 'httpx',"
+        " 'azure.ai.documentintelligence', 'azure.search', 'httpx', 'starlette', 'uvicorn',"
         " 'handwritten_docs.services', 'handwritten_docs.recognize', 'handwritten_docs.batch',"
-        " 'handwritten_docs.index'))];"
+        " 'handwritten_docs.index', 'handwritten_docs.reader'))];"
         "print(bad); sys.exit(1 if bad else 0)"
     )
     result = subprocess.run(

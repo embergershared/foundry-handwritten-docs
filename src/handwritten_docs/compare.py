@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import COMPARE_UNIT_OVERLAP, ServiceSettings, Settings
+from .controls import CONTROLS_CSS, CONTROLS_SCRIPT, multi_select, text_filter
 from .extraction import normalized, parse_di
 from .models import Box, Geometry, VisionResult, Word
 from .pdf import geometry, open_pdf, render
@@ -310,21 +311,6 @@ COMPARE_CSS = """
 body { max-width:1500px; }
 .filters { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; gap:12px;
 align-items:center; padding:12px 0; background:var(--cp-bg); }
-.multi,.search { position:relative; }
-.multi>button,.search input { font:inherit; color:var(--cp-text); background:var(--cp-surface);
-border:1px solid var(--cp-border-strong); border-radius:8px; padding:8px 12px; }
-.search input { width:17rem; padding-right:36px; }
-.search button { position:absolute; right:4px; top:50%; transform:translateY(-50%); border:0;
-background:none; color:var(--cp-text-muted); font-size:1.25rem; width:28px; height:28px;
-cursor:pointer; }
-.multi>div { position:absolute; z-index:1; top:calc(100% + 4px); left:0; min-width:100%;
-width:max-content; background:var(--cp-surface); border:1px solid var(--cp-border-strong);
-border-radius:8px; padding:8px; box-shadow:var(--cp-shadow); }
-.multi label { display:block; padding:6px 8px; cursor:pointer; }
-[hidden] { display:none !important; }
-@media (max-width:640px) { .multi { position:static; }
-.multi>div { left:0; right:0; width:auto; } }
-:focus-visible { outline:2px solid var(--cp-link); outline-offset:2px; }
 .scroll { overflow-x:auto; }
 table { border-collapse:collapse; width:100%; }
 th,td { text-align:left; padding:8px 12px; border-bottom:1px solid var(--cp-border); }
@@ -350,12 +336,9 @@ del { color:var(--cp-danger); }
 
 SCRIPT = """(() => {
 const rows = [...document.querySelectorAll(".row")];
-const text = document.getElementById("text");
-const clear = document.getElementById("clear");
 const chosen = {};
+let wanted = "";
 function apply() {
-  const wanted = text.value.trim().toLowerCase();
-  clear.hidden = !text.value;
   let shown = 0;
   for (const row of rows) {
     const visible = [...row.querySelectorAll(".reading")].filter((r) => {
@@ -371,57 +354,13 @@ function apply() {
   document.getElementById("count").textContent = `${shown} of ${rows.length} rows`;
 }
 for (const multi of document.querySelectorAll(".multi")) {
-  const button = multi.querySelector("button");
-  const list = multi.querySelector("div");
-  const [all, ...boxes] = multi.querySelectorAll("input");
-  const open = (value) => {
-    list.hidden = !value;
-    button.setAttribute("aria-expanded", String(value));
-  };
-  const update = () => {
-    const ticked = boxes.filter((b) => b.checked);
-    all.checked = ticked.length === 0;
-    chosen[multi.dataset.name] = ticked.length ? new Set(ticked.map((b) => b.value)) : null;
-    button.querySelector("span").textContent = ticked.length === 0 ? "All"
-      : ticked.length === 1 ? ticked[0].parentElement.textContent.trim()
-      : `${ticked.length} selected`;
-    apply();
-  };
-  button.addEventListener("click", () => open(list.hidden));
-  all.addEventListener("change", () => {
-    boxes.forEach((b) => { b.checked = false; });
-    update();
-  });
-  boxes.forEach((b) => b.addEventListener("change", update));
-  multi.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !list.hidden) { open(false); button.focus(); }
-  });
-  document.addEventListener("click", (event) => {
-    if (!multi.contains(event.target)) open(false);
-  });
-  multi.addEventListener("focusout", (event) => {
-    if (event.relatedTarget && !multi.contains(event.relatedTarget)) open(false);
-  });
-  update();
+  Controls.multiSelect(multi, (name, values) => { chosen[name] = values; apply(); });
 }
-text.addEventListener("input", apply);
-clear.addEventListener("click", () => { text.value = ""; apply(); text.focus(); });
-apply();
+Controls.textFilter(document.querySelector(".search"), (value) => {
+  wanted = value.trim().toLowerCase();
+  apply();
+});
 })();"""
-
-
-def multi_select(name: str, label: str, options: dict[str, str]) -> str:
-    """The page's one multi-select filter: All, then one checkbox per value."""
-    boxes = "".join(
-        f'<label><input type="checkbox" value="{escape(value)}"> {escape(title)}</label>'
-        for value, title in options.items()
-    )
-    return (
-        f'<div class="multi" data-name="{name}"><button type="button" aria-expanded="false" '
-        f'aria-controls="{name}-list">{escape(label)}: <span>All</span> ▾</button>'
-        f'<div id="{name}-list" role="group" aria-label="{escape(label)}" hidden>'
-        f'<label><input type="checkbox" checked> All</label>{boxes}</div></div>'
-    )
 
 
 def overview(
@@ -577,7 +516,7 @@ def write_comparison(
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         "img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'\">"
-        f"<script>{THEME_SCRIPT}</script><style>{CSS}{COMPARE_CSS}</style>"
+        f"<script>{THEME_SCRIPT}</script><style>{CSS}{CONTROLS_CSS}{COMPARE_CSS}</style>"
         "<title>Vision model readings</title></head><body><h1>Vision model readings</h1>"
         "<p><mark>Underlined</mark> text was read but is not in the text it is compared with; "
         "<del>struck</del> text is missing from the reading.</p>"
@@ -586,12 +525,10 @@ def write_comparison(
         + multi_select("page", "Page", {str(number): str(number) for number in numbers})
         + multi_select("result", "Result", {k: v for k, v in RESULTS.items() if k in seen})
         + multi_select("run", "Runs", {name: name for name in runs})
-        + '<div class="search"><input id="text" type="text" autocomplete="off" '
-        'placeholder="Text or row number" aria-label="Filter by text or row number">'
-        '<button id="clear" type="button" aria-label="Clear text filter" hidden>×</button></div>'
-        '<span id="count" role="status"></span></div>'
+        + text_filter("Filter by text or row number", "Text or row number")
+        + '<span id="count" role="status"></span></div>'
         + "".join(cards)
-        + f"<script>{SCRIPT}</script></body></html>"
+        + f"<script>{CONTROLS_SCRIPT}{SCRIPT}</script></body></html>"
     )
     output.mkdir(parents=True, exist_ok=True)
     path = output / "compare.html"
