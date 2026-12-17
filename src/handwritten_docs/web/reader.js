@@ -197,6 +197,7 @@ function applyFilter(row) {
 }
 
 function countLines() {
+  if (!rows[0].entry.counts) return; // they come after the pages, see start
   let shown = 0;
   let all = 0;
   for (const { entry } of rows) {
@@ -396,7 +397,8 @@ async function nextNotReviewed(step) {
   const known = start === selected?.row;
   for (let at = rows.indexOf(start); rows[at]; at += step) {
     const row = rows[at];
-    if (!row.entry.counts.unreviewed && !row.entry.counts.unread) continue;
+    const { read, counts } = row.entry;
+    if (!read || (counts && !counts.unreviewed && !counts.unread)) continue;
     let lines;
     try {
       ({ lines } = await dataOf(row));
@@ -531,6 +533,15 @@ async function start() {
   rows.forEach((row) => near.observe(row.section));
   new ResizeObserver(() => resize()).observe(scroller);
   followAddress();
+  // Counting opens every page of the document, so nothing waits for it.
+  byId("count").textContent = "Counting lines…";
+  try {
+    const counts = await (await ask(`${api}/counts`)).json();
+    rows.forEach((row, index) => { row.entry.counts = counts[index]; });
+    countLines();
+  } catch {
+    byId("count").textContent = "Lines not counted";
+  }
 }
 
 start().catch((error) => say(error.message));

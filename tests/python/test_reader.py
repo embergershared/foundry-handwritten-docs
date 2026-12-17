@@ -155,18 +155,18 @@ API = f"/api/documents/{key_of()}"
 # What it serves
 
 
-def test_the_page_list_has_every_page_and_its_line_counts(client: TestClient) -> None:
+def test_the_page_list_opens_no_page_and_the_counts_come_apart(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = client.get(f"{API}/counts").json()
+    total = len(synthetic_lines(1))
+    assert counts[0] == {"unreviewed": total - 2, "reviewed": 1, "unread": 1}
+    assert len(counts) == 4 and set(counts[UNREAD_PAGE - 1].values()) == {0}
+    monkeypatch.setattr(Library, "page", lambda *args: pytest.fail("a page file was opened"))
     listing = client.get(API).json()
     assert listing["title"] == TITLE
     assert [(p["width"], p["height"]) for p in listing["pages"]][:2] == [PORTRAIT, LANDSCAPE]
     assert [p["read"] for p in listing["pages"]] == [True, True, False, True]
-    total = len(synthetic_lines(1))
-    assert listing["pages"][0]["counts"] == {
-        "unreviewed": total - 2,
-        "reviewed": 1,
-        "unread": 1,
-    }
-    assert set(listing["pages"][2]["counts"].values()) == {0}
     assert listing["display"]["smallest_text_px"] == OPTIONS.smallest_text_px
 
 
@@ -191,7 +191,7 @@ def test_a_page_not_read_yet_has_its_scan_and_no_lines(client: TestClient) -> No
 
 
 def test_a_saved_page_shows_without_a_restart(client: TestClient, folder: Path) -> None:
-    client.get(API)
+    client.get(f"{API}/counts")
     page = PageText.model_validate_json(page_file(folder, 1).read_bytes())
     page.lines[1].text = "Corrected since"
     write_json(page_file(folder, 1), page.model_copy(update={"version": 2}))

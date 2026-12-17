@@ -186,24 +186,31 @@ class Library:
         return text
 
     def listing(self, key: str, options: ReaderSettings) -> dict[str, Any]:
-        """Every page with its size and how many lines it has in each state."""
+        """Every page with its size. No page file is opened, so a long document opens at once."""
+        _, document = self.document(key)
+        pages = [
+            {
+                "page": entry.page,
+                "width": entry.width,
+                "height": entry.height,
+                "read": entry.read,
+            }
+            for entry in document.pages
+        ]
+        return {"title": document.title, "pages": pages, "display": options.model_dump()}
+
+    def counts(self, key: str) -> list[dict[str, int]]:
+        """How many lines each page has in each state, page 1 first. Opens every page file: some
+        seconds for hundreds of pages, the first time."""
         folder, document = self.document(key)
-        pages = []
+        result = []
         for entry in document.pages:
             text = self.page(folder, document, entry.page)
-            counts = dict.fromkeys(STATES, 0)
+            states = dict.fromkeys(STATES, 0)
             for line in text.lines if text else []:
-                counts[line_state(line)] += 1
-            pages.append(
-                {
-                    "page": entry.page,
-                    "width": entry.width,
-                    "height": entry.height,
-                    "read": entry.read,
-                    "counts": counts,
-                }
-            )
-        return {"title": document.title, "pages": pages, "display": options.model_dump()}
+                states[line_state(line)] += 1
+            result.append(states)
+        return result
 
     def lines(self, key: str, number: int) -> dict[str, Any]:
         """The lines of a page in reading order, each with its box and its typed place."""
@@ -385,6 +392,9 @@ def create_app(folders: list[Path], settings: Settings, options: ReaderSettings)
     def listing(request: Request) -> Response:
         return JSONResponse(library.listing(request.path_params["key"], options))
 
+    def counts(request: Request) -> Response:
+        return JSONResponse(library.counts(request.path_params["key"]))
+
     def lines(request: Request) -> Response:
         return JSONResponse(library.lines(request.path_params["key"], request.path_params["page"]))
 
@@ -401,6 +411,7 @@ def create_app(folders: list[Path], settings: Settings, options: ReaderSettings)
             Route("/", guarded(index)),
             Route("/documents/{key}", known(read)),
             Route("/api/documents/{key}", known(listing)),
+            Route("/api/documents/{key}/counts", known(counts)),
             Route("/api/documents/{key}/pages/{page:int}", known(lines)),
             Route("/api/documents/{key}/pages/{page:int}/image", known(image)),
             Route("/static/{name}", asset),
