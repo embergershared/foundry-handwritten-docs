@@ -13,11 +13,15 @@ background:var(--cp-bg-elevated); }
 white-space:nowrap; }
 .tools { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
 .tools form,.tools .group { display:flex; align-items:center; gap:6px; }
-.tools button,.tools input[type="number"],.retry { font:inherit; color:var(--cp-text);
+.tools button,.tools input[type="number"],.retry,#panel button,.page-head button,
+#unsaved button { font:inherit; color:var(--cp-text);
 background:var(--cp-surface); border:1px solid var(--cp-border-strong); border-radius:8px;
 padding:6px 10px; }
-.tools button,.retry { cursor:pointer; }
-.tools button:hover,.retry:hover { border-color:var(--cp-accent); }
+.tools button,.retry,#panel button,.page-head button,#unsaved button { cursor:pointer; }
+.tools button:hover,.retry:hover,#panel button:hover,.page-head button:hover,
+#unsaved button:hover { border-color:var(--cp-accent); }
+#add[aria-pressed="true"],#panel .main { border-color:var(--cp-accent); font-weight:600; }
+#who { margin:0 0 0 auto; color:var(--cp-text-soft); font-size:.85rem; overflow-wrap:anywhere; }
 .tools input[type="number"] { width:5rem; }
 .tools .multi { z-index:3; }
 #zoom { min-width:3.5rem; text-align:center; font-variant-numeric:tabular-nums; }
@@ -33,6 +37,8 @@ scrollbar-gutter:stable; flex:none; }
 #pages { flex:1; min-height:0; overflow-y:auto; overflow-x:clip; scrollbar-gutter:stable;
 padding:0 12px; overflow-anchor:none; }
 .page { --pt:calc(var(--half) * var(--zoom) / var(--width)); padding-bottom:16px; }
+.page-head { display:flex; align-items:center; gap:12px; }
+#pages .page-head button { padding:0 8px; font-size:.85rem; }
 .page h2 { margin:0; padding:4px 0; font-size:.85rem; line-height:1.25rem; }
 /* clip, not hidden: focusing a line must never scroll one side without the other. */
 .half { overflow:clip; display:grid; justify-content:safe center;
@@ -73,11 +79,38 @@ left:calc(var(--pt) * -1 * var(--x)); top:calc(var(--pt) * -1 * var(--y)); }
 .spot.selected,.line.selected { background:var(--cp-highlight); outline:2px solid var(--cp-accent);
 z-index:1; }
 
+/* The box of a new line, while a person draws it on the scan. */
+.drawing .sheet { touch-action:none; user-select:none; }
+.drawing .scan,.drawing .spot { cursor:crosshair; }
+.draft { position:absolute; left:calc(var(--pt) * var(--x)); top:calc(var(--pt) * var(--y));
+width:calc(var(--pt) * var(--w)); height:calc(var(--pt) * var(--h)); box-sizing:border-box;
+border:2px solid var(--cp-accent); background:var(--cp-highlight); z-index:2; }
+
 #sideways { flex:none; overflow-x:auto; overflow-y:hidden; margin:0 12px; }
 #sideways div { height:1px; }
 #panel { flex:none; box-sizing:border-box; height:9rem; overflow-y:auto; padding:8px 16px;
 border-top:1px solid var(--cp-border); background:var(--cp-bg-elevated); }
+#panel.editing { height:auto; max-height:55dvh; }
 #panel p { margin:0 0 6px; }
+.crop { position:relative; overflow:hidden; background:#fff; margin-bottom:8px;
+border:1px solid var(--cp-border); }
+.crop img { position:absolute; max-width:none; border:0; }
+#panel input { box-sizing:border-box; width:100%; max-width:70rem; font:inherit; font-size:1.25rem;
+padding:8px 10px; color:var(--cp-text); background:var(--cp-surface);
+border:1px solid var(--cp-border-strong); border-radius:8px; }
+.choices,.actions { display:flex; flex-wrap:wrap; gap:6px 8px; margin:8px 0; }
+.choices:empty,.problem:empty { display:none; }
+#panel .choices button { text-align:left; overflow-wrap:anywhere; }
+#panel small,.hint { color:var(--cp-text-soft); font-size:.85rem; }
+.problem { font-weight:600; overflow-wrap:anywhere; }
+.versions { margin:0 0 8px; padding-left:1.25rem; }
+.versions li { margin:4px 0; overflow-wrap:anywhere; }
+#panel .versions button { padding:2px 8px; margin-right:6px; }
+#unsaved { max-width:26rem; color:var(--cp-text); background:var(--cp-surface);
+border:1px solid var(--cp-border-strong); border-radius:12px; padding:20px; }
+#unsaved h1 { font-size:1.125rem; white-space:normal; }
+dialog:modal { overscroll-behavior:contain; }
+dialog::backdrop { background:rgb(0 0 0 / 40%); overflow:hidden; overscroll-behavior:contain; }
 #panel .full { font-size:1.125rem; overflow-wrap:anywhere; white-space:pre-wrap; }
 #panel dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 12px; margin:0;
 font-size:.9rem; }
