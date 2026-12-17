@@ -26,7 +26,7 @@ corrections, search, and a chat whose citations open the cited spot.
 |---|---|---|
 | Web stack | Starlette and uvicorn, with plain HTML, CSS and JavaScript; no front-end build | #68 |
 | Store | One JSON file per page with a version number, plus an append-only history | #66, #69 |
-| Authorization of a running app | One standing approval file, per service and document, with an end date | #69, #70, #71 |
+| Authorization of a running app | One standing approval file, per service and document, with an end date | #70, #71 |
 | Life of a saved text | It follows the source PDF and the place on the page, not the run that read it | #69 |
 | Search to Foundry | An outbound rule on Search's perimeter for the Foundry hosts Search is set up to call | #70 |
 
@@ -146,8 +146,8 @@ only**. Numbers are always confirmed one by one.
 | Another source PDF (its SHA-256 differs) | Does not apply |
 
 **Same place** means the same PDF, the same page, and one line of the new run whose box matches the
-saved box, one to one. Two candidates, or none, is not a match. The overlap required is a setting,
-chosen in #69 from runs of the same pages.
+saved box, one to one. Two candidates, or none, is not a match. The overlap required is a setting:
+0.7, measured in #69 on runs of the same pages.
 
 This changes the documented rule that any change makes an approval stale, **for text only**. Export
 keeps its full gate: `review.json` is produced from the saves with bindings computed on the current

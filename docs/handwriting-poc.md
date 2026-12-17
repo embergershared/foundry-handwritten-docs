@@ -90,9 +90,23 @@ cleanup attestations. Inspect the new review, then supply fresh approvals. It ne
 silently reapproves changed text. Do not edit `analysis.json` to bypass a safety finding.
 Analysis changes require fresh review and invalidate existing approval hashes.
 
-The side-by-side reader will save one line at a time and keep a saved text approved across runs (#69,
-[ADR 0003](decisions/0003-side-by-side-reader.md)). Export's gate does not change: fresh bindings and
-a separate cleanup inspection. Until then, the rules above apply.
+Lines corrected in the [side-by-side reader](#correct-and-approve-lines) can make the `review.json`
+instead. Their text stays approved across runs, but export's gate does not change: the bindings are
+computed on the present analysis, and the cleanup inspection stays a separate one.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+.venv\Scripts\python -m handwritten_docs review-report local-data\<file>.pdf --analysis artifacts\<run>\analysis.json --document local-data\documents\<name> --output artifacts\<run>
+```
+
+- A reviewed line becomes `approved` with its text, reviewer and date; "nothing written here" becomes
+  `rejected`; every other line stays pending. `cleanup_reviewed` is always `false`: a saved text never
+  removes ink from a page.
+- The document must show each page as that run read it, else the command stops.
+- A `review.json` that already holds decisions or cleanup checks the reader does not know is not overwritten.
+- A line drawn by hand has no reading in the run, so it is counted and left out.
 
 **PowerShell (workstation), repository root:**
 
@@ -136,12 +150,13 @@ Set-Location <repository-root>
 | `repeats.json` | The repeated-word check over every page read: the lines flagged and the spellings offered |
 | `pages\0005.png` | The page's image, 200 dpi (`--image-dpi`); pages not read yet have one too |
 | `pages\0005.json` | The page's lines in reading order, its version number, and the run, model and profile they come from |
+| `edits\0005.jsonl` | Every save of that page, oldest first, only ever added to (after the first save) |
 
 A run folder needs its `analysis.json` and the `evidence.json` it was made from. Run the command again
 with more runs to add pages; `--title` is then optional. A folder of `handwritten_docs.batch` counts
 as all its finished pages. Pages already in the document stay as they are.
 
-- **Each line** has an ID, kept while the page keeps its run (#69 carries it to another run), its box,
+- **Each line** has an ID, kept when the page is taken from another run if its place is the same, its box,
   its text, both readings, the alternatives, the reasons it was flagged, its table cells and its
   status, `unreviewed` at first. The vision reading is the model's own answer: empty where it looked
   and saw nothing, `null` where it gave none.
@@ -155,19 +170,24 @@ as all its finished pages. Pages already in the document stay as they are.
   whole table. This is a rule of position, not a reading.
 - **A page held by two runs** stops the build until one is named: `--use 5=<run>`, with at least seven
   characters of the run ID the message shows; the lines above it say which `--run` each ID is. A page
-  already in the document counts as a run, and a page with reviewed lines does not change run until
-  #69 can move them.
+  already in the document counts as a run.
+- **A page taken from another run keeps its saves.** A saved line goes to the new line at the same place,
+  when exactly one covers at least 70% of the same area (of both boxes together). A saved line without
+  one is listed for a person in the reader, never dropped or guessed. On the seven pages measured, that
+  was up to 2.4% of a page's lines between runs of one recognition profile, and up to about 24% between
+  two profiles, so stay on one profile once lines are saved.
 - **The repeated-word check** covers the whole document, not one run, and is worked out again at
   each build. It stays out of the page files, so adding a page never changes another one. It only
   flags, and leaves reviewed lines alone.
 - A library upgrade does not stop a recorded run from being used: the source, the evidence and the page
   size are checked, not package versions. Export keeps its stricter gate.
-- A `review.json` is not read: decisions made there do not appear in the document.
+- A `review.json` is not read: decisions made there do not appear in the document. The other way works
+  ([above](#review-and-export)).
 
 ### Side-by-side reader
 
 `handwritten_docs.reader` shows a document folder in the browser: the scan on the left, the typed copy on
-the right, scrolling together. It is read only for now (editing comes with #69) and calls no service.
+the right, scrolling together. Lines are corrected and approved there. It calls no service.
 
 **PowerShell (workstation), repository root:**
 
@@ -180,7 +200,7 @@ Open the address it prints. Several folders can be given; `--port` changes the p
 
 | To | Do |
 |---|---|
-| Compare a line with the scan | Point at it, click it or reach it with Tab: both sides are marked, and the panel below shows its full text, both readings and why it was flagged |
+| Compare a line with the scan | Point at it or reach it with Tab: both sides are marked, and the panel below shows its full text, both readings and why it was flagged |
 | Move between lines | Arrow keys, Home and End inside a page; **Next not reviewed** and **Previous** across pages |
 | See closer | **+** and **−**: both sides grow and move sideways together, so the scan stays in view |
 | Show some lines only | The **Status** filter: not reviewed, reviewed, ink not read |
@@ -191,7 +211,7 @@ Open the address it prints. Several folders can be given; `--port` changes the p
 - **Drawings, signatures and ink nobody could read** show their image.
 - **Each status has its own mark**, not only a colour: dotted line, tick and solid line, dashed frame.
 - **A page not read yet** shows its scan and says so.
-- **A link names lines by their ID**, which changes if the page is taken from another run. The reader then
+- **A link names lines by their ID**, which can change if the page is taken from another run. The reader then
   shows the page and says the line is not in its present text. The ID in the address is the start of the PDF's hash.
 - **This computer only.** It listens on 127.0.0.1, refuses other host names, serves nothing but the pages of
   the folders given, loads nothing from the internet, and asks the browser to keep no copy on disk. There is
@@ -199,6 +219,59 @@ Open the address it prints. Several folders can be given; `--port` changes the p
 - The browser's own search (Ctrl+F) finds only the pages near the view; searching the document comes with #70.
 
 The folder holds document text and page images: keep it in ignored `local-data/`.
+
+#### Correct and approve lines
+
+A save means one thing: a person read that line on the scan, and this is its text. It is signed with a
+name, fixed when the reader starts: the `HANDWRITTEN_DOCS_REVIEWER` variable, else the account the Azure
+CLI is signed in with. Without either, the pages are read only. The name is stored with each save,
+never logged.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+$env:HANDWRITTEN_DOCS_REVIEWER = '<your name>'
+.venv\Scripts\python -m handwritten_docs.reader local-data\documents\<name>
+```
+
+| To | Do |
+|---|---|
+| Correct a line | Click it, or press Enter on it: its part of the scan, both readings and the other spellings open below. One click takes a reading. Enter saves, Escape cancels |
+| Confirm a line as it is | Enter in the open line; **Ctrl+Enter** also opens the next one not reviewed |
+| Say there is no text | **Nothing written here** |
+| Add a line nobody found | **Add a line**, then drag a box on the scan, or click two corners. From the keyboard: arrow keys move the box, Shift with them changes its size, Enter accepts it |
+| Remove an added line | **Remove this line**. It stays listed at the top of the page, to bring back |
+| Undo | **Earlier versions**, then **Bring back**: a new version, the others stay |
+| Place saved lines after a new run | **… to place**: put each on a line, draw its box, or discard it |
+
+- **One line at a time.** A save changes that line only. Text not saved yet asks before it is left.
+- **Two tabs or two people.** If the line changed meanwhile, the second save is refused: the newer text is
+  shown, and the typed one stays in the field.
+- **Nothing is lost if the reader stops.** A save is first written whole to the page's history, then to the
+  page; a save cut short is completed the next time the page opens.
+- **Only the reader's own page can save,** in requests of at most 32 KB. Another program run by the same
+  person on this computer still could: there is no sign-in before the Azure version (#74).
+
+Copy the saves regularly: they are the only part that a new build cannot make again. The copy is read
+back before the command says it is done.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+.venv\Scripts\python -m handwritten_docs backup-saves local-data\documents\<name> --output <backup-folder>
+```
+
+To bring them back, also into a document built again from another run, name the `saves_Backup_…` folder
+the first command shows:
+
+```powershell
+.venv\Scripts\python -m handwritten_docs restore-saves local-data\documents\<name> --backup <backup-folder>\saves_Backup_<time>
+```
+
+Saves made since the backup are kept. If a page went another way since, nothing is restored. A backup can
+run while the reader is open; stop the reader before a restore or a new build.
 
 ## Conservative replacement policy
 
