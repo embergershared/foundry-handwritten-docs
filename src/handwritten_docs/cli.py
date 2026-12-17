@@ -13,7 +13,8 @@ from pydantic import ValidationError
 from pypdf.errors import PdfReadError
 
 from .compare import write_comparison
-from .config import load_settings
+from .config import DocumentSettings, load_settings
+from .document import DocumentError, build_document
 from .export import export_pdf
 from .models import Analysis, Review
 from .pdf import geometry, open_pdf
@@ -47,6 +48,13 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--evidence", type=Path, action="append", required=True)
     compare.add_argument("--labels", type=Path, action="append")
     compare.add_argument("--output", type=Path, required=True)
+    document = stages.add_parser("document")
+    document.add_argument("source", type=Path)
+    document.add_argument("--run", type=Path, action="append", required=True)
+    document.add_argument("--title")
+    document.add_argument("--use", action="append", metavar="PAGES=RUN")
+    document.add_argument("--image-dpi", type=int)
+    document.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -67,6 +75,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.stage == "compare":
             write_comparison(
                 args.source, args.evidence, args.output, args.pages, settings, args.labels
+            )
+        elif args.stage == "document":
+            build_document(
+                args.source,
+                args.run,
+                args.output,
+                settings,
+                DocumentSettings(image_dpi=args.image_dpi),
+                args.title,
+                args.use,
             )
         elif args.stage == "analyze":
             result = analyze(args.source, args.evidence, args.output, args.pages, settings)
@@ -102,6 +120,10 @@ def main(argv: list[str] | None = None) -> int:
                 write_report(args.source, result, review, args.output, settings)
         LOGGER.info("Local %s stage completed", args.stage)
         return 0
+    except DocumentError as error:
+        # Its messages hold page numbers and short run IDs only.
+        LOGGER.error("Stage failed: %s", error)
+        return 1
     except (
         OSError,
         ValueError,

@@ -232,6 +232,19 @@ def load_service_settings() -> ServiceSettings:
     return ServiceSettings(**values, **options)
 
 
+class DocumentSettings(BaseModel):
+    """The reader's document folder (document.py). Kept out of Settings: it changes no analysis."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    # The measured scans hold 200 dpi, so a finer image adds size and no detail.
+    default_image_dpi: int = Field(default=200, ge=72, le=300)
+    # None keeps the dpi a document already has.
+    image_dpi: int | None = Field(default=None, ge=72, le=300)
+    # Ink DI did not read: the model's answer belongs to a spot of the analysis when the two boxes
+    # share at least this much (intersection over union).
+    spot_overlap: float = Field(default=0.5, gt=0, le=1)
+
+
 class CorpusSettings(BaseModel):
     """How the offline record builder (corpus.py) cuts approved readings and printed text."""
 
