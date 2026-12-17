@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Document for the side-by-side reader (`python -m handwritten_docs document`, offline): finished runs of
+  a PDF become one folder with the title, every page's image and one text file per page. Each line has
+  its place, both readings, alternatives, reasons, table cells and status, in reading order. Every word
+  is in exactly one line, unread ink is an empty line, pages not read yet are listed, and a page held by
+  two runs is never mixed: the run is named (#66).
 - Decision record 0003 for the side-by-side reader (scan and editable text together, search, chat with
   citations): local first, all text searchable and marked as reviewed or not, a saved text that stays
   approved across runs, and one dated approval for the running app's calls. Documents only: nothing
