@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- Batch reading (`python -m handwritten_docs.batch`, live and opt-in): a page range of any length is read
+  page by page and resumes after a stop. Without `--start` it shows the pages, expected time, list-price
+  cost and approval coverage, and sends nothing. A page that fails is reported and skipped. The
+  repeated-word check now covers every page of the reader's document, and a request the service refused
+  no longer blocks its page (#77).
 - Document for the side-by-side reader (`python -m handwritten_docs document`, offline): finished runs of
   a PDF become one folder with the title, every page's image and one text file per page. Each line has
   its place, both readings, alternatives, reasons, table cells and status, in reading order. Every word
