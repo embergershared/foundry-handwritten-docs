@@ -174,8 +174,8 @@ as all its finished pages. Pages already in the document stay as they are.
 - **A page taken from another run keeps its saves.** A saved line goes to the new line at the same place,
   when exactly one covers at least 70% of the same area (of both boxes together). A saved line without
   one is listed for a person in the reader, never dropped or guessed. On the seven pages measured, that
-  was up to 2.4% of a page's lines between runs of one recognition profile, and up to about 24% between
-  two profiles, so stay on one profile once lines are saved.
+  was up to 2.4% of a page's lines between runs of one recognition profile, and up to 24% between two
+  profiles (3 of 5 lines on one nearly empty page), so stay on one profile once lines are saved.
 - **The repeated-word check** covers the whole document, not one run, and is worked out again at
   each build. It stays out of the page files, so adding a page never changes another one. It only
   flags, and leaves reviewed lines alone.
@@ -269,6 +269,11 @@ the first command shows:
 ```powershell
 .venv\Scripts\python -m handwritten_docs restore-saves local-data\documents\<name> --backup <backup-folder>\saves_Backup_<time>
 ```
+
+Folders from before editing open unchanged, and nothing in them changes until the first save or
+the first page added. After that, an older version of this tool cannot open the folder. To go back to one, use a copy of the folder from
+before, or build the document again from its runs with that version; the saves stay in their backup, for
+the day you return.
 
 Saves made since the backup are kept. If a page went another way since, nothing is restored. A backup can
 run while the reader is open; stop the reader before a restore or a new build.
