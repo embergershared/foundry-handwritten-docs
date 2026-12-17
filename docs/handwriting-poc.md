@@ -164,6 +164,40 @@ as all its finished pages. Pages already in the document stay as they are.
   size are checked, not package versions. Export keeps its stricter gate.
 - A `review.json` is not read: decisions made there do not appear in the document.
 
+### Side-by-side reader
+
+`handwritten_docs.reader` shows a document folder in the browser: the scan on the left, the typed copy on
+the right, scrolling together. It is read only for now (editing comes with #69) and calls no service.
+
+**PowerShell (workstation), repository root:**
+
+```powershell
+Set-Location <repository-root>
+.venv\Scripts\python -m handwritten_docs.reader local-data\documents\<name>
+```
+
+Open the address it prints. Several folders can be given; `--port` changes the port (8765). Ctrl+C stops it.
+
+| To | Do |
+|---|---|
+| Compare a line with the scan | Point at it, click it or reach it with Tab: both sides are marked, and the panel below shows its full text, both readings and why it was flagged |
+| Move between lines | Arrow keys, Home and End inside a page; **Next not reviewed** and **Previous** across pages |
+| See closer | **+** and **−**: both sides grow and move sideways together, so the scan stays in view |
+| Show some lines only | The **Status** filter: not reviewed, reviewed, ink not read |
+| Share a spot | Select a line and copy the address: `/documents/<id>#page=57&lines=<line id>,<line id>` |
+
+- **Typed lines sit at their place on the scan** and never hide each other: boxes that overlap are cut
+  apart. Letters shrink to fit, down to 9 pixels; what still does not fit is cut, and the panel has it all.
+- **Drawings, signatures and ink nobody could read** show their image.
+- **Each status has its own mark**, not only a colour: dotted line, tick and solid line, dashed frame.
+- **A page not read yet** shows its scan and says so.
+- **A link names lines by their ID**, which changes if the page is taken from another run. The reader then
+  shows the page and says the line is not in its present text. The ID in the address is the start of the PDF's hash.
+- **This computer only.** It listens on 127.0.0.1, refuses other host names, serves nothing but the pages of
+  the folders given, loads nothing from the internet, and asks the browser to keep no copy on disk. There is
+  no sign-in: anyone using this computer's session can open it while it runs.
+- The browser's own search (Ctrl+F) finds only the pages near the view; searching the document comes with #70.
+
 The folder holds document text and page images: keep it in ignored `local-data/`.
 
 ## Conservative replacement policy

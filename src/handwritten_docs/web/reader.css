@@ -1,0 +1,97 @@
+/* The side-by-side reader. Colours come from base.css; filter controls from controls.css.
+
+   --half: width of one side, set by reader.js. --zoom: 1 fits the page to its side.
+   --pt: one PDF point on screen, for one page. Everything on a page is a multiple of it, so
+   zooming changes no element. */
+
+body.reader { max-width:none; margin:0; padding:0; height:100dvh; display:flex;
+flex-direction:column; overflow:hidden; }
+.reader header { padding:8px 16px; border-bottom:1px solid var(--cp-border);
+background:var(--cp-bg-elevated); }
+.top { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 16px; margin-bottom:6px; }
+.reader h1 { margin:0; font-size:1.125rem; min-width:0; overflow:hidden; text-overflow:ellipsis;
+white-space:nowrap; }
+.tools { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
+.tools form,.tools .group { display:flex; align-items:center; gap:6px; }
+.tools button,.tools input[type="number"],.retry { font:inherit; color:var(--cp-text);
+background:var(--cp-surface); border:1px solid var(--cp-border-strong); border-radius:8px;
+padding:6px 10px; }
+.tools button,.retry { cursor:pointer; }
+.tools button:hover,.retry:hover { border-color:var(--cp-accent); }
+.tools input[type="number"] { width:5rem; }
+.tools .multi { z-index:3; }
+#zoom { min-width:3.5rem; text-align:center; font-variant-numeric:tabular-nums; }
+#count { color:var(--cp-text-soft); font-variant-numeric:tabular-nums; }
+#message { margin:0; color:var(--cp-text); font-weight:600; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:.85rem; }
+.key { padding:0 4px; }
+
+.heads,.halves { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+/* The gutter keeps the headings over their sides when the page list has a scroll bar. */
+.heads { padding:4px 12px; font-size:.85rem; font-weight:600; overflow-y:auto;
+scrollbar-gutter:stable; flex:none; }
+#pages { flex:1; min-height:0; overflow-y:auto; overflow-x:clip; scrollbar-gutter:stable;
+padding:0 12px; overflow-anchor:none; }
+.page { --pt:calc(var(--half) * var(--zoom) / var(--width)); padding-bottom:16px; }
+.page h2 { margin:0; padding:4px 0; font-size:.85rem; line-height:1.25rem; }
+/* clip, not hidden: focusing a line must never scroll one side without the other. */
+.half { overflow:clip; display:grid; justify-content:safe center;
+height:calc(var(--pt) * var(--height)); border:1px solid var(--cp-border);
+background:var(--cp-surface-soft); }
+.sheet { position:relative; width:calc(var(--pt) * var(--width));
+height:calc(var(--pt) * var(--height)); transform:translateX(calc(-1 * var(--pan)));
+background:var(--cp-surface); }
+.scan { display:block; width:100%; height:100%; max-width:none; border:0; background:#fff; }
+.note { position:absolute; inset:0 auto auto 0; max-width:min(100%, var(--half)); padding:16px;
+color:var(--cp-text-soft); }
+
+.spot,.line { position:absolute; left:calc(var(--pt) * var(--x)); top:calc(var(--pt) * var(--y));
+width:calc(var(--pt) * var(--w)); height:calc(var(--pt) * var(--h)); box-sizing:border-box;
+cursor:pointer; }
+.spot { border-radius:2px; }
+.line { display:flex; align-items:center; overflow:hidden; }
+.line .text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;
+line-height:1.3; font-size:max(var(--smallest), calc(var(--pt) * var(--font))); }
+.line.wraps .text { white-space:normal; overflow-wrap:anywhere; max-height:100%; }
+.line.turned { align-items:flex-start; justify-content:center; }
+.line.turned .text { writing-mode:vertical-rl; max-height:100%; }
+
+/* Status: a different mark for each, not only a colour. */
+.line[data-state="unreviewed"],.key[data-state="unreviewed"] {
+border-bottom:2px dotted var(--cp-border-strong); }
+.line[data-state="reviewed"],.key[data-state="reviewed"] {
+border-bottom:2px solid var(--cp-success); }
+.line[data-state="reviewed"] .text::before,.key[data-state="reviewed"]::before { content:"✓ "; }
+.line[data-state="unread"],.key[data-state="unread"] { border:1px dashed var(--cp-text-soft); }
+
+.picture { position:absolute; inset:0; overflow:hidden; background:#fff; }
+.picture img { position:absolute; max-width:none; border:0; width:calc(var(--pt) * var(--width));
+left:calc(var(--pt) * -1 * var(--x)); top:calc(var(--pt) * -1 * var(--y)); }
+
+.spot.hover,.line.hover { background:var(--cp-highlight); outline:1px solid var(--cp-accent); }
+.spot.linked,.line.linked { background:var(--cp-highlight); outline:2px dashed var(--cp-accent); }
+.spot.selected,.line.selected { background:var(--cp-highlight); outline:2px solid var(--cp-accent);
+z-index:1; }
+
+#sideways { flex:none; overflow-x:auto; overflow-y:hidden; margin:0 12px; }
+#sideways div { height:1px; }
+#panel { flex:none; box-sizing:border-box; height:9rem; overflow-y:auto; padding:8px 16px;
+border-top:1px solid var(--cp-border); background:var(--cp-bg-elevated); }
+#panel p { margin:0 0 6px; }
+#panel .full { font-size:1.125rem; overflow-wrap:anywhere; white-space:pre-wrap; }
+#panel dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 12px; margin:0;
+font-size:.9rem; }
+#panel dt { color:var(--cp-text-soft); }
+#panel dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap; }
+
+@media (max-width:640px) {
+.reader header { padding:6px 8px; }
+.tools { gap:6px 8px; }
+.legend { display:none; }
+#pages { padding:0 4px; }
+.heads { padding:4px; }
+.heads,.halves { gap:4px; }
+}
+@media (forced-colors:active) {
+.spot.selected,.line.selected { outline-color:Highlight; }
+}

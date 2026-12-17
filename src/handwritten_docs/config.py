@@ -189,6 +189,27 @@ class ServiceSettings(BaseModel):
         return data
 
 
+class ReaderSettings(BaseModel):
+    """The side-by-side reader's page (reader.py). Kept out of Settings: it changes no analysis."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    port: int = Field(default=8765, ge=0, le=65535)
+    # Letters are shrunk to fit their line, never below this size on screen; then they are cut.
+    smallest_text_px: float = Field(default=9, ge=6, le=20)
+    # A tall box is often a short word with room around it.
+    largest_text_pt: float = Field(default=20, ge=8, le=72)
+    # The share of a line's height and width its letters may fill.
+    line_fill: float = Field(default=0.75, gt=0, le=1)
+    width_fill: float = Field(default=0.97, gt=0, le=1)
+    # 1 fits the page to its side. A page opens at the first of these, from 1 up, where a PDF point
+    # takes at least this many pixels.
+    smallest_point_px: float = Field(default=0.7, gt=0, le=4)
+    zooms: list[float] = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4]
+    # Pages this many screens above and below the view are filled; the others are emptied.
+    near_screens: float = Field(default=1.5, ge=0, le=5)
+    load_delay_ms: int = Field(default=80, ge=0, le=1000)
+
+
 class BatchSettings(BaseModel):
     """Reading a long document (batch.py). Kept out of Settings and of the page keys."""
 
