@@ -22,16 +22,19 @@ from pydantic import Field, model_validator
 
 from .compare import overlap, reported_model
 from .config import DocumentSettings, Settings
-from .extraction import polygon_box
+from .extraction import NO_VISION_READING_REASONS, polygon_box
 from .layout import cells_of
 from .models import Analysis, Annotation, Box, Geometry, PageAnalysis, Record, VisionResult
 from .pdf import geometry, open_pdf, render
 from .pipeline import protect_output
+from .repeats import flag_repeats
 from .storage import digest, file_hash, read_json, select_pages, write_json
 
 LOGGER = logging.getLogger(__name__)
 
 DOCUMENT_FILE = "document.json"
+REPEATS_FILE = "repeats.json"
+RUNS_FOLDER = "runs"  # where the batch stage (batch.py) puts one finished run per page
 SHORT_ID = 7  # characters of a run ID shown to a person and enough to name it
 
 UNREVIEWED = "unreviewed"
@@ -143,6 +146,19 @@ class Document(Record):
         return self
 
 
+class RepeatFlags(Record):
+    """`repeats.json`: the repeated-word check across every page read so far.
+
+    Worked out again at each build and kept apart from the page files, so a page added later never
+    changes a page a person works on. It flags and offers spellings; it changes no text.
+    """
+
+    schema_version: Literal["1"] = "1"
+    source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    # Line ID to the spellings offered.
+    lines: dict[str, list[str]]
+
+
 @dataclass(frozen=True)
 class FinishedRun:
     analysis: Analysis
@@ -170,6 +186,58 @@ def load_page(folder: Path, document: Document, page: int, limit: int) -> PageTe
     if not document.pages[page - 1].read:
         return None
     return _read_page(folder, document.source_sha256, page, limit)
+
+
+def load_repeats(folder: Path, document: Document, limit: int) -> dict[str, list[str]]:
+    """The lines the repeated-word check flags across the document, with the spellings offered."""
+    path = folder / REPEATS_FILE
+    if not path.exists():
+        return {}  # a document built before the check covered every page
+    flags = RepeatFlags.model_validate(read_json(path, limit))
+    if flags.source_sha256 != document.source_sha256:
+        raise DocumentError("the repeated-word file belongs to another PDF")
+    return flags.lines
+
+
+def document_repeats(pages: list[PageText], settings: Settings) -> dict[str, list[str]]:
+    """The repeated-word check (repeats.py) over every page; a reviewed line is never flagged."""
+    lines = [(page.page, line) for page in pages for line in page.lines]
+    items = [
+        Annotation(
+            id=line.id,
+            page=number,
+            box=line.box,
+            polygon=[],
+            word_indexes=[],
+            ocr_text=line.di_text,
+            text=line.text,
+            kind="unknown",
+            grounded=False,
+            # An item without a vision reading confirms nothing.
+            reasons=[reason for reason in line.reasons if reason in NO_VISION_READING_REASONS],
+        )
+        for number, line in lines
+    ]
+    flag_repeats(items, settings)
+    return {
+        item.id: item.alternatives
+        for item, (_, line) in zip(items, lines, strict=True)
+        if item.alternatives and line.status != REVIEWED
+    }
+
+
+def expand_runs(folders: list[Path]) -> list[Path]:
+    """A folder of the batch stage stands for the finished runs in it, one per page."""
+    expanded: list[Path] = []
+    for folder in folders:
+        if (folder / RUNS_FOLDER).is_dir():
+            found = sorted(p.parent for p in (folder / RUNS_FOLDER).glob("*/analysis.json"))
+            if not found:
+                raise DocumentError("a folder of batch runs holds no finished page")
+            expanded += found
+        else:
+            expanded.append(folder)
+    return expanded
 
 
 def _read_page(folder: Path, source_sha256: str, page: int, limit: int) -> PageText:
@@ -479,7 +547,7 @@ def build_document(
         for number in range(1, page_count + 1)
         if page_file(output, number).exists()
     }
-    runs = [load_finished_run(folder, source_sha256, limit) for folder in run_folders]
+    runs = [load_finished_run(folder, source_sha256, limit) for folder in expand_runs(run_folders)]
     by_id = {run.reference.run_id: run for run in runs}
     for position, run in enumerate(runs, start=1):
         # So a run named in a refusal can be matched to its --run option; never the folder name.
@@ -534,13 +602,18 @@ def build_document(
     ]
     for text in changed:
         write_json(page_file(output, text.page), text)
+    texts = stored | {text.page: text for text in changed}
+    repeats = document_repeats([texts[number] for number in sorted(texts)], settings)
+    write_json(output / REPEATS_FILE, RepeatFlags(source_sha256=source_sha256, lines=repeats))
     document = Document(source_sha256=source_sha256, title=title, image_dpi=dpi, pages=entries)
     write_json(output / DOCUMENT_FILE, document)
     LOGGER.info(
-        "Document: %d pages, %d read, %d written now with %d lines",
+        "Document: %d pages, %d read, %d written now with %d lines; repeated-word check "
+        "over all of them: %d flagged",
         page_count,
         len(selected),
         len(changed),
         sum(len(text.lines) for text in changed),
+        len(repeats),
     )
     return document

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from azure.ai.documentintelligence.aio import DocumentIntelligenceClient
-from azure.core.exceptions import AzureError
+from azure.core.exceptions import AzureError, ClientAuthenticationError
 from azure.core.pipeline.transport import AsyncioRequestsTransport
 from azure.identity.aio import AzureCliCredential, get_bearer_token_provider
 from openai import (
@@ -45,6 +45,7 @@ from .services import (
     PROMPT_VERSION,
     DocumentIntelligence,
     FoundryVision,
+    OutcomeUnknownError,
     RecognitionAuthorization,
     UnitReading,
 )
@@ -57,13 +58,24 @@ COGNITIVE_SERVICES_SCOPE = "https://cognitiveservices.azure.com/.default"
 UNATTESTED = {"reviewer": "", "protection_complete": False, "ocr_complete": False, "protected": []}
 # Their INFO records include request URLs, i.e. the service endpoints.
 SDK_LOGGERS = ("azure", "httpx", "httpcore", "openai")
-# The service answered: the outcome is known, so a later deliberate rerun may submit again.
+# The service answered, or no sign-in token was obtained and nothing was sent: the outcome is
+# known, so a later deliberate rerun may submit again.
 KNOWN_OUTCOME = (
     APIStatusError,
+    ClientAuthenticationError,
     LengthFinishReasonError,
     ContentFilterFinishReasonError,
     ValueError,
 )
+
+
+class TooManyUnitsError(ValueError):
+    """A page with more units than `max_units_per_page`; no vision request was sent."""
+
+
+class OtherRequestError(ValueError):
+    """The folder holds results of other recognition inputs; nothing may be added to it."""
+
 
 Clients = tuple[Any, Any]
 ClientFactory = Callable[[ServiceSettings, Settings], AbstractAsyncContextManager[Clients]]
@@ -150,11 +162,13 @@ async def read_unit(
     if path.exists():
         saved = read_json(path, 1_000_000)
         if saved.get("key") != key:
-            raise ValueError("unit result belongs to another request; use a new output directory")
+            raise OtherRequestError(
+                "unit result belongs to another request; use a new output directory"
+            )
         return saved | {"reused": True}
     marker = folder / f"{unit.id}-submission.json"
     if marker.exists():
-        raise ValueError(
+        raise OutcomeUnknownError(
             "vision outcome unknown for a unit; check service usage, then delete its "
             "submission marker deliberately before retrying"
         )
@@ -186,6 +200,29 @@ def authorize(
         grants.vision.check(service.openai_endpoint, source_sha256, number)
 
 
+def request_inputs(service: ServiceSettings, settings: Settings) -> list[Any]:
+    """Everything besides the page itself that changes what is sent or how it is cut."""
+    return [
+        settings.di_api_version,
+        DI_MODEL,
+        service.render_dpi,
+        sorted(service.di_features),
+        digest(PROMPT),
+        PROMPT_VERSION,
+        service.vision_deployment,
+        service.openai_api_version,
+        service.vision_model,
+        service.vision_reasoning_effort,
+        service.max_units_per_page,
+        service.band_margin_points,
+        service.target_padding_points,
+        service.target_line_points,
+        service.vision_max_output_tokens,
+        ink_settings(settings),
+        service.page_profiles and PROFILE_VERSION,
+    ]
+
+
 async def recognize_page(
     source: Path,
     reader: PdfReader,
@@ -214,30 +251,14 @@ async def recognize_page(
                 source_sha256,
                 number,
                 hashlib.sha256(page_png).hexdigest(),
-                settings.di_api_version,
-                DI_MODEL,
-                service.render_dpi,
-                sorted(service.di_features),
-                digest(PROMPT),
-                PROMPT_VERSION,
-                service.vision_deployment,
-                service.openai_api_version,
-                service.vision_model,
-                service.vision_reasoning_effort,
-                service.max_units_per_page,
-                service.band_margin_points,
-                service.target_padding_points,
-                service.target_line_points,
-                service.vision_max_output_tokens,
-                ink_settings(settings),
-                service.page_profiles and PROFILE_VERSION,
+                *request_inputs(service, settings),
             ]
         )
         result_path = work / f"page-{number}.json"
         if result_path.exists():
             saved = read_json(result_path, settings.max_json_bytes)
             if saved.get("key") != key:
-                raise ValueError(
+                raise OtherRequestError(
                     "recognition result belongs to another request; use a new output directory"
                 )
             LOGGER.info("Page %d reused from a completed recognition; no service call", number)
@@ -250,11 +271,15 @@ async def recognize_page(
         if di_path.exists():
             saved_di = read_json(di_path, settings.max_json_bytes)
             if saved_di.get("key") != key:
-                raise ValueError(
+                raise OtherRequestError(
                     "recognition result belongs to another request; use a new output directory"
                 )
             raw = saved_di["di"]
         else:
+            # One page per request, deliberately (grouped-requests exception): the grouped form,
+            # batch analysis, reads documents from Blob Storage, which this project does not
+            # have, and a page's result must resume and fail on its own
+            # (https://learn.microsoft.com/azure/ai-services/document-intelligence/prebuilt/batch-analysis).
             raw = await DocumentIntelligence(
                 di_client,
                 grants.document_intelligence,
@@ -267,7 +292,9 @@ async def recognize_page(
         words = parse_di(raw, geom)
         units = line_units(raw, words) + spot_units(image, geom, words, settings)
         if len(units) > service.max_units_per_page:
-            raise ValueError("units exceed max_units_per_page; raise the limit to read this page")
+            raise TooManyUnitsError(
+                "units exceed max_units_per_page; raise the limit to read this page"
+            )
         toc = find_table_of_contents(raw, geom) if service.page_profiles else None
         contexts = {
             unit.id: hint(place(toc, words, unit.word_indexes, unit.box)) if toc else None
@@ -403,8 +430,22 @@ async def recognize_pages(
                 pace,
                 sleep,
             )
+    evidence = build_evidence(source_sha256, results, settings, service, grants)
+    write_json(output / "evidence.json", evidence)
+    return evidence
+
+
+def build_evidence(
+    source_sha256: str,
+    results: dict[int, dict[str, Any]],
+    settings: Settings,
+    service: ServiceSettings,
+    grants: RecognitionAuthorization,
+) -> dict[str, Any]:
+    """The schema-version-1 evidence of completed pages, unattested."""
+    selected = sorted(results)
     usages = [results[n]["vision"]["usage"] for n in selected]
-    evidence = {
+    return {
         "schema_version": "1",
         "source_sha256": source_sha256,
         "provenance": {
@@ -459,8 +500,6 @@ async def recognize_pages(
             for n in selected
         ],
     }
-    write_json(output / "evidence.json", evidence)
-    return evidence
 
 
 def main(

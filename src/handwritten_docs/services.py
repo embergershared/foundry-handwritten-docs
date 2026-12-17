@@ -11,7 +11,11 @@ from urllib.parse import urlparse
 
 from azure.ai.documentintelligence.aio import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
-from azure.core.exceptions import HttpResponseError, ServiceRequestError
+from azure.core.exceptions import (
+    ClientAuthenticationError,
+    HttpResponseError,
+    ServiceRequestError,
+)
 from openai import (
     AsyncAzureOpenAI,
     AsyncOpenAI,
@@ -44,6 +48,10 @@ PROMPT = (
     "given. Use status complete, or refused if you will not answer."
 )
 Kind = Literal["text", "number", "unit", "date", "formula", "signature", "drawing", "unknown"]
+
+
+class OutcomeUnknownError(ValueError):
+    """A paid request was sent and its answer never came: it is never sent again by itself."""
 
 
 class Authorization(Record):
@@ -161,6 +169,14 @@ async def retry(
     raise ValueError("attempts must be positive")
 
 
+def refused(error: HttpResponseError) -> bool:
+    """The request was not accepted: no sign-in token, or a 4xx answer other than a timeout."""
+    status = error.status_code
+    if status is None:
+        return isinstance(error, ClientAuthenticationError)
+    return 400 <= status < 500 and status != 408
+
+
 class DocumentIntelligence:
     """GA layout on one rendered page, with checkpointed continuation tokens."""
 
@@ -194,7 +210,9 @@ class DocumentIntelligence:
         kwargs: dict[str, Any] = {}
         if state:
             if not state.get("continuation"):
-                raise ValueError("submission outcome unknown; reconcile operation before retrying")
+                raise OutcomeUnknownError(
+                    "submission outcome unknown; reconcile operation before retrying"
+                )
             kwargs["continuation_token"] = state["continuation"]
 
         async def submit() -> Any:
@@ -209,7 +227,13 @@ class DocumentIntelligence:
         if not state:
             write_json(checkpoint, {"key": key, "status": "submitting"})
         # A lost POST response is ambiguous: do not automatically submit/bill it twice.
-        poller = await submit()
+        try:
+            poller = await submit()
+        except HttpResponseError as error:
+            if not state and refused(error):
+                # Nothing was accepted or billed, so a later run may submit it.
+                checkpoint.unlink()
+            raise
         write_json(checkpoint, {"key": key, "continuation": poller.continuation_token()})
         result = await retry(poller.result)
         raw = result.as_dict()
