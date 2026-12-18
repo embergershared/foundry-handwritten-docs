@@ -14,149 +14,45 @@ import logging
 import math
 import os
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
-
-from pydantic import Field, model_validator
+from typing import Any
 
 from .compare import overlap, reported_model
 from .config import DocumentSettings, Settings
 from .extraction import NO_VISION_READING_REASONS, polygon_box
 from .layout import cells_of
-from .models import Analysis, Annotation, Box, Geometry, PageAnalysis, Record, VisionResult
+from .models import Analysis, Annotation, Geometry, PageAnalysis, VisionResult
+from .pages import (
+    DOCUMENT_FILE,
+    REPEATS_FILE,
+    REVIEWED,
+    SHORT_ID,
+    Cell,
+    Document,
+    DocumentError,
+    Line,
+    OrderKey,
+    PageEntry,
+    PageText,
+    RepeatFlags,
+    RunReference,
+    center,
+    image_file,
+    line_before,
+    load_document,
+    page_file,
+)
 from .pdf import geometry, open_pdf, render
 from .pipeline import protect_output
 from .repeats import flag_repeats
+from .saves import carry, current_page, locked, read_edits, report_unplaced, with_history
 from .storage import digest, file_hash, read_json, select_pages, write_json
 
 LOGGER = logging.getLogger(__name__)
 
-DOCUMENT_FILE = "document.json"
-REPEATS_FILE = "repeats.json"
 RUNS_FOLDER = "runs"  # where the batch stage (batch.py) puts one finished run per page
-SHORT_ID = 7  # characters of a run ID shown to a person and enough to name it
-
-UNREVIEWED = "unreviewed"
-REVIEWED = "reviewed"
-
-
-class DocumentError(ValueError):
-    """Safe to show and log: page numbers and short run IDs only, never text or file names."""
-
-
-class Cell(Record):
-    """A cell of a Document Intelligence table; `table` counts the page's tables from 0."""
-
-    table: int = Field(ge=0)
-    row: int = Field(ge=0)
-    column: int = Field(ge=0)
-    row_span: int = Field(default=1, ge=1)
-    column_span: int = Field(default=1, ge=1)
-
-
-class Line(Record):
-    """One place on the page and its text.
-
-    `id` is given once and kept in the page file for as long as the page keeps its run.
-    """
-
-    id: str = Field(pattern=r"^[a-f0-9]{24}$")
-    annotation_id: str = Field(pattern=r"^[a-f0-9]{24}$")
-    box: Box
-    kind: str
-    # Empty where there is ink nobody could read.
-    text: str = Field(max_length=4000)
-    # Empty where Document Intelligence read nothing.
-    di_text: str
-    # None: the vision model gave no reading here. Empty: it looked and saw no handwriting.
-    vision_text: str | None
-    alternatives: list[str]
-    reasons: list[str]
-    # Every cell its words fall in, in table order; usually none or one.
-    cells: list[Cell]
-    word_indexes: list[int]
-    status: Literal["unreviewed", "reviewed"] = UNREVIEWED
-    reviewer: str = Field(default="", max_length=100)
-    reviewed_at: str = ""
-
-    @model_validator(mode="after")
-    def signed(self) -> "Line":
-        if (self.status == REVIEWED) != bool(self.reviewer.strip() and self.reviewed_at.strip()):
-            raise ValueError("a reviewed line, and only that, names its reviewer and time")
-        return self
-
-
-class RunReference(Record):
-    """The run a page's text comes from."""
-
-    run_id: str = Field(pattern=r"^[a-f0-9]{64}$")
-    evidence_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    vision_model: str
-    recognition_profile: str
-
-
-class PageText(Record):
-    """`pages/<page>.json`: the lines of one page, in reading order."""
-
-    schema_version: Literal["1"] = "1"
-    source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    page: int = Field(ge=1)
-    # Grows by one at each change, so a save made from an older version can be refused (#69).
-    version: int = Field(default=1, ge=1)
-    run: RunReference
-    word_count: int = Field(ge=0)
-    lines: list[Line]
-
-    @model_validator(mode="after")
-    def whole_page(self) -> "PageText":
-        ids = [line.id for line in self.lines]
-        if len(set(ids)) != len(ids):
-            raise ValueError("duplicate line IDs")
-        if sorted(i for line in self.lines for i in line.word_indexes) != list(
-            range(self.word_count)
-        ):
-            raise ValueError("every word read on the page must be in exactly one line")
-        return self
-
-
-class PageEntry(Record):
-    """A page of the list. `read` is False until a run holds it: it has an image, no text."""
-
-    page: int = Field(ge=1)
-    width: float = Field(gt=0)
-    height: float = Field(gt=0)
-    image_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    read: bool
-
-
-class Document(Record):
-    """`document.json`: the title and every page of the PDF, read or not."""
-
-    schema_version: Literal["1"] = "1"
-    source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    title: str = Field(min_length=1, max_length=300)
-    image_dpi: int = Field(ge=72, le=300)
-    pages: list[PageEntry] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def every_page(self) -> "Document":
-        if [entry.page for entry in self.pages] != list(range(1, len(self.pages) + 1)):
-            raise ValueError("the page list must hold every page once, in order")
-        return self
-
-
-class RepeatFlags(Record):
-    """`repeats.json`: the repeated-word check across every page read so far.
-
-    Worked out again at each build and kept apart from the page files, so a page added later never
-    changes a page a person works on. It flags and offers spellings; it changes no text.
-    """
-
-    schema_version: Literal["1"] = "1"
-    source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    # Line ID to the spellings offered.
-    lines: dict[str, list[str]]
 
 
 @dataclass(frozen=True)
@@ -165,38 +61,6 @@ class FinishedRun:
     reference: RunReference
     # Source page number to its evidence entry.
     evidence: dict[int, dict[str, Any]]
-
-
-def page_file(folder: Path, page: int) -> Path:
-    return folder / "pages" / f"{page:04d}.json"
-
-
-def image_file(folder: Path, page: int) -> Path:
-    return folder / "pages" / f"{page:04d}.png"
-
-
-def load_document(folder: Path, limit: int) -> Document:
-    return Document.model_validate(read_json(folder / DOCUMENT_FILE, limit))
-
-
-def load_page(folder: Path, document: Document, page: int, limit: int) -> PageText | None:
-    """The text of a page, or None when no run has read it yet."""
-    if not 1 <= page <= len(document.pages):
-        raise DocumentError(f"the document has no page {page}")
-    if not document.pages[page - 1].read:
-        return None
-    return _read_page(folder, document.source_sha256, page, limit)
-
-
-def load_repeats(folder: Path, document: Document, limit: int) -> dict[str, list[str]]:
-    """The lines the repeated-word check flags across the document, with the spellings offered."""
-    path = folder / REPEATS_FILE
-    if not path.exists():
-        return {}  # a document built before the check covered every page
-    flags = RepeatFlags.model_validate(read_json(path, limit))
-    if flags.source_sha256 != document.source_sha256:
-        raise DocumentError("the repeated-word file belongs to another PDF")
-    return flags.lines
 
 
 def document_repeats(pages: list[PageText], settings: Settings) -> dict[str, list[str]]:
@@ -238,13 +102,6 @@ def expand_runs(folders: list[Path]) -> list[Path]:
         else:
             expanded.append(folder)
     return expanded
-
-
-def _read_page(folder: Path, source_sha256: str, page: int, limit: int) -> PageText:
-    text = PageText.model_validate(read_json(page_file(folder, page), limit))
-    if text.page != page or text.source_sha256 != source_sha256:
-        raise DocumentError(f"the file of page {page} belongs to another page or PDF")
-    return text
 
 
 def load_finished_run(folder: Path, source_sha256: str, limit: int) -> FinishedRun:
@@ -293,10 +150,6 @@ def vision_reading(
     return "" if answers[0].empty else answers[0].text
 
 
-def _center(box: Box) -> tuple[float, float]:
-    return (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
-
-
 def _cell(table: int, raw: dict[str, Any]) -> Cell:
     return Cell(
         table=table,
@@ -320,7 +173,7 @@ def line_cells(annotation: Annotation, page: PageAnalysis, raw: dict[str, Any]) 
         return [found[key] for key in sorted(found)]
     sx = page.geometry.width / raw["pages"][0]["width"]
     sy = page.geometry.height / raw["pages"][0]["height"]
-    x, y = _center(annotation.box)
+    x, y = center(annotation.box)
     for table, entry in enumerate(tables):
         for cell in entry.get("cells", []):
             for region in cell.get("boundingRegions", []):
@@ -330,34 +183,13 @@ def line_cells(annotation: Annotation, page: PageAnalysis, raw: dict[str, Any]) 
     return []
 
 
-OrderKey = tuple[float, ...]
-
-
-def _line_before(spot: Box, others: list[tuple[OrderKey, Box]]) -> OrderKey | None:
-    """The line a reader meets just before a spot: left of it on its row, else the closest
-    above it."""
-    _, y = _center(spot)
-    beside = [(box.x0, key) for key, box in others if box.y0 <= y <= box.y1 and box.x0 < spot.x0]
-    if beside:
-        return max(beside)[1]
-    above = [
-        (
-            math.hypot(max(0.0, box.x0 - spot.x1, spot.x0 - box.x1), max(0.0, spot.y0 - box.y1)),
-            key,
-        )
-        for key, box in others
-        if _center(box)[1] < y
-    ]
-    return min(above)[1] if above else None
-
-
 def _rows(spots: list[Line]) -> dict[str, int]:
     """A row number per spot, so marks side by side are read left to right despite small
     differences in height."""
     rows: dict[str, int] = {}
     row, bottom = -1, -math.inf
-    for spot in sorted(spots, key=lambda line: _center(line.box)[1]):
-        if _center(spot.box)[1] > bottom:
+    for spot in sorted(spots, key=lambda line: center(line.box)[1]):
+        if center(spot.box)[1] > bottom:
             row, bottom = row + 1, spot.box.y1
         rows[spot.id] = row
     return rows
@@ -393,10 +225,10 @@ def reading_order(lines: list[Line], page: PageAnalysis, raw: dict[str, Any]) ->
     for line in spots:
         cell = block(line)
         if cell:
-            before = _line_before(line.box, [(k, o.box) for k, o in worded if k[:4] == cell])
+            before = line_before(line.box, [(k, o.box) for k, o in worded if k[:4] == cell])
             key = before or (*cell, -1)
         else:
-            before = _line_before(line.box, [(k, o.box) for k, o in worded])
+            before = line_before(line.box, [(k, o.box) for k, o in worded])
             if before is None:
                 key = (-1, -1, -1, -1, -1)
             elif before[1] < 0:
@@ -525,9 +357,25 @@ def build_document(
     """Create a document folder, or add finished runs to it.
 
     Everything is checked before anything is written. `document.json` is written last, so a
-    build cut short leaves the earlier list and is completed by running it again.
+    build cut short leaves the earlier list and is completed by running it again. Nobody can save
+    in the reader meanwhile; what people saved before stays, whatever the run (saves.py).
     """
     protect_output(source, output)
+    # Without its list yet, a folder can't be open in the reader.
+    present = (output / DOCUMENT_FILE).exists()
+    with locked(output, options.saves) if present else nullcontext():
+        return _build(source, run_folders, output, settings, options, title, use or [])
+
+
+def _build(
+    source: Path,
+    run_folders: list[Path],
+    output: Path,
+    settings: Settings,
+    options: DocumentSettings,
+    title: str | None,
+    use: list[str],
+) -> Document:
     reader = open_pdf(source, settings)
     page_count = len(reader.pages)
     source_sha256 = file_hash(source)
@@ -543,7 +391,7 @@ def build_document(
 
     # From the files, not the list: a build cut short may have written a page it does not name.
     stored = {
-        number: _read_page(output, source_sha256, number, limit)
+        number: current_page(output, source_sha256, number, limit)
         for number in range(1, page_count + 1)
         if page_file(output, number).exists()
     }
@@ -563,7 +411,7 @@ def build_document(
     selected = choose_runs(
         runs,
         {number: text.run.run_id for number, text in stored.items()},
-        parse_choices(use or [], page_count),
+        parse_choices(use, page_count),
     )
 
     geometries = {number: geometry(reader, number) for number in range(1, page_count + 1)}
@@ -572,16 +420,16 @@ def build_document(
         old = stored.get(number)
         if old and old.run.run_id == run_id:
             continue  # the stored page is kept as it is, with its line IDs
-        if old and any(line.status == REVIEWED for line in old.lines):
-            raise DocumentError(
-                f"page {number} has reviewed lines; moving them to another run comes with #69"
-            )
         run = by_id[run_id]
         page = next(p for p in run.analysis.pages if p.geometry.page == number)
         if page.geometry != geometries[number]:
             raise DocumentError(f"page {number} of run {run_id[:SHORT_ID]} has another geometry")
         text = build_page(run, page, options)
-        changed.append(text.model_copy(update={"version": old.version + 1}) if old else text)
+        if old:
+            text = carry(old, text, options.saves)
+        elif edits := read_edits(output, source_sha256, number, limit):
+            text = with_history(text, edits, options.saves)
+        changed.append(text)
 
     (output / "pages").mkdir(parents=True, exist_ok=True)
     known = (
@@ -616,4 +464,5 @@ def build_document(
         sum(len(text.lines) for text in changed),
         len(repeats),
     )
+    report_unplaced(changed)
     return document

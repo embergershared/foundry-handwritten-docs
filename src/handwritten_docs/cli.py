@@ -13,13 +13,15 @@ from pydantic import ValidationError
 from pypdf.errors import PdfReadError
 
 from .compare import write_comparison
-from .config import DocumentSettings, load_settings
-from .document import DocumentError, build_document
+from .config import DocumentSettings, SaveSettings, load_settings
+from .document import build_document
 from .export import export_pdf
 from .models import Analysis, Review
+from .pages import DocumentError
 from .pdf import geometry, open_pdf
 from .pipeline import analyze, create_review, protect_output
 from .report import write_report
+from .saves import backup_saves, restore_saves, review_from_saves
 from .storage import file_hash, read_json, select_pages, write_json
 
 LOGGER = logging.getLogger(__name__)
@@ -42,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--review", type=Path)
         if name == "review-report":
             command.add_argument("--refresh-bindings", action="store_true")
+            command.add_argument(
+                "--document", type=Path, help="make review.json from the lines saved in the reader"
+            )
     compare = stages.add_parser("compare")
     compare.add_argument("source", type=Path)
     compare.add_argument("--pages", required=True)
@@ -55,10 +60,25 @@ def main(argv: list[str] | None = None) -> int:
     document.add_argument("--use", action="append", metavar="PAGES=RUN")
     document.add_argument("--image-dpi", type=int)
     document.add_argument("--output", type=Path, required=True)
+    backup = stages.add_parser("backup-saves")
+    backup.add_argument("document", type=Path)
+    backup.add_argument("--output", type=Path, required=True)
+    restore = stages.add_parser("restore-saves")
+    restore.add_argument("document", type=Path)
+    restore.add_argument("--backup", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.stage == "review-report" and args.document and (args.review or args.refresh_bindings):
+        parser.error("--document makes review.json itself: give no --review or --refresh-bindings")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         settings = load_settings(args.config)
+        limit = settings.max_json_bytes
+        if args.stage == "backup-saves":
+            backup_saves(args.document, args.output, limit, SaveSettings())
+            return 0
+        if args.stage == "restore-saves":
+            restore_saves(args.document, args.backup, limit, SaveSettings())
+            return 0
         protect_output(args.source, args.output)
         if args.stage == "inspect":
             reader = open_pdf(args.source, settings)
@@ -90,10 +110,12 @@ def main(argv: list[str] | None = None) -> int:
             result = analyze(args.source, args.evidence, args.output, args.pages, settings)
             write_json(args.output / "analysis.json", result)
         else:
-            result = Analysis.model_validate(read_json(args.analysis, settings.max_json_bytes))
+            result = Analysis.model_validate(read_json(args.analysis, limit))
+            if args.stage == "review-report" and args.document:
+                review_from_saves(args.source, result, args.document, args.output, settings)
             review_path = args.review or args.output / "review.json"
             previous = (
-                Review.model_validate(read_json(review_path, settings.max_json_bytes))
+                Review.model_validate(read_json(review_path, limit))
                 if review_path.exists()
                 else None
             )

@@ -14,7 +14,8 @@ from starlette.testclient import TestClient
 
 from handwritten_docs import reader
 from handwritten_docs.config import ReaderSettings, Settings
-from handwritten_docs.document import (
+from handwritten_docs.models import Box
+from handwritten_docs.pages import (
     Document,
     DocumentError,
     Line,
@@ -25,7 +26,6 @@ from handwritten_docs.document import (
     image_file,
     page_file,
 )
-from handwritten_docs.models import Box
 from handwritten_docs.reader import Library, create_app, places
 from handwritten_docs.storage import digest, file_hash, write_json
 
@@ -160,7 +160,7 @@ def test_the_page_list_opens_no_page_and_the_counts_come_apart(
 ) -> None:
     counts = client.get(f"{API}/counts").json()
     total = len(synthetic_lines(1))
-    assert counts[0] == {"unreviewed": total - 2, "reviewed": 1, "unread": 1}
+    assert counts[0] == {"unreviewed": total - 2, "reviewed": 1, "unread": 1, "unplaced": 0}
     assert len(counts) == 4 and set(counts[UNREAD_PAGE - 1].values()) == {0}
     monkeypatch.setattr(Library, "page", lambda *args: pytest.fail("a page file was opened"))
     listing = client.get(API).json()
@@ -290,6 +290,145 @@ def test_a_damaged_file_is_reported_without_its_text(
         assert all(text not in answer.text for answer in answers)
 
 
+# Saving
+
+NAME = "A. Reviewer"
+EDITS = f"{API}/pages/1/edits"
+OWN = {"origin": BASE}
+
+
+@pytest.fixture
+def editor(folder: Path) -> TestClient:
+    return TestClient(create_app([folder], SETTINGS, OPTIONS, NAME), base_url=BASE)
+
+
+def saved(text: str = "Corrected", **values: Any) -> dict[str, Any]:
+    return {"action": "save", "line": line_id(1, 5), "version": 1, "text": text} | values
+
+
+def test_a_save_answers_with_the_page_and_shows_everywhere(editor: TestClient) -> None:
+    assert editor.get(API).json()["reviewer"] == NAME
+    answer = editor.post(EDITS, json=saved(), headers=OWN)
+    assert answer.status_code == 200
+    line = next(line for line in answer.json()["lines"] if line["id"] == line_id(1, 5))
+    assert (line["text"], line["state"], line["reviewer"]) == ("Corrected", "reviewed", NAME)
+    assert editor.get(f"{API}/pages/1").json() == answer.json()
+    assert editor.get(f"{API}/counts").json()[0]["reviewed"] == 2
+    versions = editor.get(f"{API}/pages/1/lines/{line_id(1, 5)}/history").json()
+    assert [v["state"]["text"] for v in versions] == ["Left of a pair", "Corrected"]
+
+
+def test_a_line_where_nothing_is_written_shows_no_ink(editor: TestClient) -> None:
+    request = {"action": "nothing", "line": line_id(1, 5), "version": 1}
+    page = editor.post(EDITS, json=request, headers=OWN).json()
+    line = next(line for line in page["lines"] if line["id"] == line_id(1, 5))
+    assert (line["text"], line["state"], line["picture"]) == ("", "reviewed", False)
+
+
+def test_the_second_save_of_a_line_is_refused_with_the_newer_text(editor: TestClient) -> None:
+    editor.post(EDITS, json=saved("First"), headers=OWN)
+    answer = editor.post(EDITS, json=saved("Second"), headers=OWN)
+    assert answer.status_code == 409
+    line = next(x for x in answer.json()["page"]["lines"] if x["id"] == line_id(1, 5))
+    assert (line["text"], line["version"]) == ("First", 2)
+
+
+def test_a_removed_line_is_listed_with_the_entry_that_brings_it_back(editor: TestClient) -> None:
+    line = "f" * 24
+    box = {"x0": 420, "y0": 600, "x1": 560, "y1": 620}
+    request = {"action": "add", "line": line, "text": "Drawn", "box": box}
+    assert editor.post(EDITS, json=request, headers=OWN).status_code == 200
+    request = {"action": "remove", "line": line, "version": 2}
+    (gone,) = editor.post(EDITS, json=request, headers=OWN).json()["removed"]
+    assert (gone["text"], gone["entry"], gone["version"]) == ("Drawn", 2, 3)
+    request = {"action": "restore", "line": line, "version": 3, "entry": gone["entry"]}
+    page = editor.post(EDITS, json=request, headers=OWN).json()
+    assert page["removed"] == [] and line in {entry["id"] for entry in page["lines"]}
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"origin": "null"},
+        {"origin": "http://127.0.0.1:9999"},
+        {"origin": "http://localhost:8765"},
+        {"origin": "https://127.0.0.1:8765"},
+        {"origin": "http://127.0.0.1:8765.example.invalid"},
+        {"origin": "http://example.invalid"},
+    ],
+)
+def test_only_the_readers_own_page_can_save(
+    editor: TestClient, folder: Path, headers: dict[str, str]
+) -> None:
+    assert editor.post(EDITS, json=saved(), headers=headers).status_code == 403
+    assert not (folder / "edits").exists()
+
+
+def test_a_save_is_json_of_a_limited_size(editor: TestClient, folder: Path) -> None:
+    plain = OWN | {"content-type": "text/plain"}
+    assert editor.post(EDITS, content="{}", headers=plain).status_code == 415
+    typed = OWN | {"content-type": "application/json"}
+    size = OPTIONS.max_save_bytes + 1
+    assert editor.post(EDITS, content=b" " * size, headers=typed).status_code == 413
+    # Without an announced length, in small parts.
+    parts = (b" " * 1000 for _ in range(size // 1000 + 1))
+    assert editor.post(EDITS, content=parts, headers=typed).status_code == 413
+    assert editor.post(EDITS, json=saved("x" * 4000), headers=OWN).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        {"action": "approve-all"},
+        saved(line="../../etc"),
+        saved("x" * 4001),
+        saved() | {"reviewer": "Someone else"},
+        saved(""),
+        {"action": "nothing", "line": "0" * 24},
+        {"action": "add", "line": "f" * 24, "text": "x", "box": {"x0": 5, "y0": 5}},
+    ],
+)
+def test_a_wrong_change_is_refused_and_writes_nothing(
+    editor: TestClient, folder: Path, request_body: dict, caplog: pytest.LogCaptureFixture
+) -> None:
+    answer = editor.post(EDITS, json=request_body, headers=OWN)
+    assert answer.status_code in (400, 409)
+    assert "Someone else" not in answer.text + caplog.text
+    assert not (folder / "edits").exists()
+
+
+def test_without_a_name_the_reader_is_read_only(client: TestClient, folder: Path) -> None:
+    assert client.get(API).json()["reviewer"] == ""
+    assert client.post(EDITS, json=saved(), headers=OWN).status_code == 403
+    assert not (folder / "edits").exists()
+
+
+def test_the_name_comes_from_the_setting_then_the_sign_in(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    asked = []
+    monkeypatch.setattr(reader.shutil, "which", lambda name: name)
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess:
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, "someone@example.invalid\n", "")
+
+    monkeypatch.setattr(reader.subprocess, "run", run)
+    monkeypatch.setenv(reader.REVIEWER_ENVIRONMENT, f" {NAME} ")
+    assert reader.reviewer_name(1) == NAME and not asked
+    monkeypatch.delenv(reader.REVIEWER_ENVIRONMENT)
+    assert reader.reviewer_name(1) == "someone@example.invalid" and len(asked) == 1
+    monkeypatch.setattr(reader.shutil, "which", lambda name: None)
+    assert reader.reviewer_name(1) == ""
+    assert "Saving is off" in caplog.text
+    assert NAME not in caplog.text and "someone" not in caplog.text
+    monkeypatch.setenv(reader.REVIEWER_ENVIRONMENT, "x" * 101)
+    with pytest.raises(DocumentError, match="at most 100"):
+        reader.reviewer_name(1)
+
+
 # Typed lines never hide each other
 
 
@@ -326,6 +465,12 @@ def test_crowded_places_never_overlap_and_never_vanish() -> None:
 
 
 # The command
+
+
+@pytest.fixture(autouse=True)
+def named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the Azure CLI who is signed in on this computer."""
+    monkeypatch.setenv(reader.REVIEWER_ENVIRONMENT, "Synthetic reviewer")
 
 
 def test_it_listens_on_this_computer_only(

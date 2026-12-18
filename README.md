@@ -20,8 +20,8 @@ handwriting, and replaces it with typed text only where that is provably safe:
   `document` stages. It works offline on recorded recognition evidence, binds every approval to the
   exact source and proposal, keeps signatures, drawings and overlapping ink unchanged, and writes a
   separate derived PDF. See [docs/handwriting-poc.md](docs/handwriting-poc.md).
-- **Side-by-side reader** (`handwritten_docs.reader`): a local, read-only page with each scan next to its
-  typed copy, scrolling together. See [the guide](docs/handwriting-poc.md#side-by-side-reader).
+- **Side-by-side reader** (`handwritten_docs.reader`): a local page with each scan next to its typed copy,
+  scrolling together, where a person corrects and approves one line at a time. See [the guide](docs/handwriting-poc.md#side-by-side-reader).
 - **No real documents in git:** only synthetic fixtures; real files and outputs stay in the
   ignored `local-data/` and `artifacts/` folders. Live Azure processing is separately gated.
 

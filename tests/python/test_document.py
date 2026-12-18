@@ -12,22 +12,24 @@ from handwritten_docs.cli import main
 from handwritten_docs.config import DocumentSettings, Settings
 from handwritten_docs.demo import generate
 from handwritten_docs.document import (
-    Cell,
-    DocumentError,
-    Line,
-    PageText,
     build_document,
-    image_file,
-    load_document,
-    load_page,
-    page_file,
     parse_choices,
     reading_order,
     vision_reading,
 )
 from handwritten_docs.models import Annotation, Box, Geometry, PageAnalysis, VisionResult, Word
+from handwritten_docs.pages import (
+    Cell,
+    DocumentError,
+    Line,
+    PageText,
+    image_file,
+    load_document,
+    page_file,
+)
 from handwritten_docs.pdf import geometry, open_pdf
 from handwritten_docs.pipeline import analyze
+from handwritten_docs.saves import LOCK_FILE, load_page
 from handwritten_docs.storage import file_hash, read_json, write_json
 
 SETTINGS = Settings()
@@ -114,7 +116,8 @@ def page_one(folder: Path) -> PageText:
 
 
 def snapshot(folder: Path) -> dict[str, str]:
-    return {str(p.relative_to(folder)): file_hash(p) for p in folder.rglob("*") if p.is_file()}
+    files = [p for p in folder.rglob("*") if p.is_file() and p.name != LOCK_FILE]
+    return {str(p.relative_to(folder)): file_hash(p) for p in files}
 
 
 # The whole stage
@@ -208,26 +211,6 @@ def test_a_stored_page_changes_run_only_when_named(case: tuple, tmp_path: Path) 
     wanted = read_json(other / "analysis.json", LIMIT)["run_id"]
     build_document(source, [other], out, SETTINGS, OPTIONS, use=[f"1={wanted}"])
     assert (page_one(out).run.run_id, page_one(out).version) == (wanted, 2)
-
-
-def test_a_page_with_reviewed_lines_keeps_its_run(case: tuple, tmp_path: Path) -> None:
-    source, evidence, run = case
-    out = tmp_path / "document"
-    build_document(source, [run], out, SETTINGS, OPTIONS, "Synthetic")
-    page = page_one(out).model_dump()
-    page["lines"][0] |= {
-        "status": "reviewed",
-        "reviewer": "Synthetic reviewer",
-        "reviewed_at": "2026-12-16T00:00:00Z",
-    }
-    write_json(page_file(out, 1), PageText.model_validate(page))
-    before = snapshot(out)
-    other = other_run(source, evidence, tmp_path / "other")
-    wanted = read_json(other / "analysis.json", LIMIT)["run_id"]
-    with pytest.raises(DocumentError, match="reviewed lines"):
-        build_document(source, [other], out, SETTINGS, OPTIONS, use=[f"1={wanted}"])
-    build_document(source, [run], out, SETTINGS, OPTIONS)
-    assert snapshot(out) == before
 
 
 def test_a_build_cut_short_is_completed_by_running_it_again(

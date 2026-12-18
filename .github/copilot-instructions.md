@@ -227,24 +227,30 @@ Until a phase is merged the present rule holds; the PR that builds it updates th
   never imports it; it imports no live module. Scripts and styles are files: the content security
   policy allows nothing inline, so place elements through `element.style` and put text in with
   `textContent`, never as markup. Endpoints are not `async` (they read files) and go through `guarded`,
-  which answers and logs in fixed words; logs never hold text, questions, answers, titles or names.
+  which answers and logs in fixed words; only the save is `async`, to check the origin, type and size
+  before its body is used. Logs never hold text, questions, answers, titles or names.
   A link is `/documents/<id>#page=<n>&lines=<ids>`: search and chat use it. Sizes on a page are
   multiples of `--pt` (one PDF point), so both sides stay the same; check a change at several zooms and
   widths in the browser. Its settings are `ReaderSettings`, not `Settings`.
-- Store (#66, #69): one JSON file per page with a version number and an append-only history, in
-  ignored `local-data/`. A save made from an older version is refused, never merged silently.
+- Store (#66, #69): one JSON file per page (`pages.py`) with a version number and an append-only
+  history (`saves.py`, `edits/`), in ignored `local-data/`. The history is written first and completes
+  a page file that is behind: read pages with `saves.load_page`, change them only with `save_change`,
+  under its folder lock. A save names the version of its line; from an older one it is refused, never
+  merged silently. New fields have defaults, so older folders still open. Its settings are `SaveSettings`.
   `document.py` (CLI stage `document`, offline) builds it from finished runs: every word in exactly
-  one line, or the build fails; one named run per page, never mixed; a page keeps its line IDs while
-  it keeps its run (#69 carries them across runs). It checks source, evidence and geometry, never
+  one line, or the build fails; one named run per page, never mixed; line IDs and saves are carried to
+  another run by place. It checks source, evidence and geometry, never
   library versions. The vision reading comes from the evidence, never from DI's text. Its settings are
   `DocumentSettings`, not `Settings`. The repeated-word check over all pages is in `repeats.json`,
   worked out again at each build, never in the page files.
 - Saved text (#69): stays approved after a new run when the source PDF and the place on the page are
-  the same; a line with no single match is listed for a person. This is for text only: export keeps
-  its fresh binding, and a save never sets `cleanup_reviewed`.
+  the same; a line with no single match is listed for a person (`unplaced`). This is for text only:
+  `review-report --document` makes `review.json` from the saves with fresh bindings, and a save never
+  sets `cleanup_reviewed`. The reviewer's name comes from `HANDWRITTEN_DOCS_REVIEWER` or the Azure CLI's
+  sign-in when the reader starts, never from a request, and is never logged.
 - Search (#70): all text is indexed and marked reviewed or not, instead of approved readings only.
   Never show or count an unreviewed reading as approved.
-- Live calls of the app (#69 to #71): one standing approval file, per service and document, with an
+- Live calls of the app (#70 and #71; saving calls no service): one standing approval file, per service and document, with an
   end date, checked at startup and before every call. It never covers recognition, the first
   indexing of a document, or a deployment.
 - Search reaches Foundry through one outbound perimeter rule for the exact hosts it calls (#70), no

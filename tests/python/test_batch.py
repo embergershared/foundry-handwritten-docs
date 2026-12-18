@@ -51,17 +51,16 @@ from handwritten_docs.config import (
     load_service_settings,
 )
 from handwritten_docs.demo import generate
-from handwritten_docs.document import (
+from handwritten_docs.document import build_document, document_repeats
+from handwritten_docs.pages import (
     Document,
     DocumentError,
     PageText,
-    build_document,
-    document_repeats,
     load_document,
-    load_page,
     load_repeats,
     page_file,
 )
+from handwritten_docs.saves import load_page
 from handwritten_docs.storage import digest, file_hash, read_json, write_json
 
 SETTINGS = Settings()

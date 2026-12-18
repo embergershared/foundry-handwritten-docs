@@ -17,6 +17,10 @@ let wanted = null; // the ticked states, or null for all
 let showAll = () => {};
 let selected = null; // { row, id }
 let linked = new Set(); // line IDs named by the address
+let reviewer = ""; // who saves are signed with; empty: read only
+let editor = null; // the line being edited: see openEditor
+let drawing = null; // a new line's box, while it is drawn: see startDrawing
+let held = null; // a saved line waiting for a place: { row, id, text }
 
 const make = (tag, name = "", text = "") => {
   const element = document.createElement(tag);
@@ -25,12 +29,20 @@ const make = (tag, name = "", text = "") => {
   return element;
 };
 const say = (text) => { byId("message").textContent = text; };
+const button = (text, act) => {
+  const element = make("button", "", text);
+  element.type = "button";
+  element.addEventListener("click", act);
+  return element;
+};
 
-async function ask(path, signal) {
-  const response = await fetch(path, { signal });
+async function ask(path, options) {
+  const response = await fetch(path, options);
   if (!response.ok) {
     const answer = await response.json().catch(() => ({}));
-    throw new Error(answer.message || "The reader did not answer as expected.");
+    const error = new Error(answer.message || "The reader did not answer as expected.");
+    error.page = answer.page; // a refused save comes with the page as it now is
+    throw error;
   }
   return response;
 }
@@ -49,8 +61,12 @@ function addRow(entry) {
     side.append(sheet);
     halves.append(side);
   }
-  section.append(make("h2", "", `Page ${entry.page}`), halves);
-  const row = { entry, section, scan: sheets[0], typed: sheets[1], near: false, data: null,
+  const head = make("div", "page-head");
+  const notes = button("", () => showNotes(row));
+  notes.hidden = true;
+  head.append(make("h2", "", `Page ${entry.page}`), notes);
+  section.append(head, halves);
+  const row = { entry, section, notes, scan: sheets[0], typed: sheets[1], near: false, data: null,
     shown: null, stop: null, url: "", lines: new Map() };
   section.row = row;
   return row;
@@ -76,8 +92,8 @@ async function fill(row) {
     : "This page is not read yet. Its scan is on the left."));
   try {
     const [data, blob] = await Promise.all([
-      row.entry.read ? dataOf(row) : { lines: [] },
-      ask(`${api}/pages/${row.entry.page}/image`, stop.signal).then((r) => r.blob()),
+      row.entry.read ? dataOf(row) : null,
+      ask(`${api}/pages/${row.entry.page}/image`, { signal: stop.signal }).then((r) => r.blob()),
     ]);
     if (stop.signal.aborted) return;
     row.url = URL.createObjectURL(blob);
@@ -85,14 +101,13 @@ async function fill(row) {
     scan.src = row.url;
     scan.alt = `Scan of page ${row.entry.page}`;
     row.scan.replaceChildren(scan);
-    if (row.entry.read) addLines(row, data.lines);
+    if (row.entry.read) addLines(row, data);
   } catch (error) {
     if (stop.signal.aborted) return;
     const note = make("p", "note", error instanceof TypeError
       ? "The reader is not answering. Is it still running? " : `${error.message} `);
-    const retry = make("button", "retry", "Try again");
-    retry.type = "button";
-    retry.addEventListener("click", () => { clear(row); show(row); });
+    const retry = button("Try again", () => { clear(row); show(row); });
+    retry.className = "retry";
     note.append(retry);
     row.typed.replaceChildren(note);
   }
@@ -107,9 +122,10 @@ function clear(row) {
   Object.assign(row, { data: null, shown: null, stop: null, url: "" });
 }
 
-// A page far from view is emptied; the one holding the selected line stays.
+// A page far from view is emptied; one that a person works on stays.
 function letGo(row) {
-  if (row.shown && !row.near && selected?.row !== row) clear(row);
+  const busy = [selected, editor, drawing].some((work) => work?.row === row);
+  if (row.shown && !row.near && !busy) clear(row);
 }
 
 const measure = document.createElement("canvas").getContext("2d");
@@ -142,7 +158,9 @@ function put(element, [x0, y0, x1, y1]) {
   element.style.setProperty("--h", y1 - y0);
 }
 
-function addLines(row, lines) {
+function addLines(row, { lines, unplaced, removed }) {
+  row.scan.querySelector(".spots")?.remove(); // after a save, the page is put in again
+  row.lines.clear();
   const list = make("div", "lines");
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", `Typed copy of page ${row.entry.page}`);
@@ -157,7 +175,8 @@ function addLines(row, lines) {
     typed.dataset.state = line.state;
     typed.setAttribute("role", "option");
     typed.setAttribute("aria-selected", "false");
-    typed.setAttribute("aria-label", `${line.text || "No text"}. ${STATES[line.state]}`);
+    const nothing = line.state === "reviewed" ? "Nothing written here" : "No text";
+    typed.setAttribute("aria-label", `${line.text || nothing}. ${STATES[line.state]}`);
     typed.tabIndex = -1;
     if (line.picture) {
       const picture = make("div", "picture");
@@ -178,12 +197,18 @@ function addLines(row, lines) {
   }
   row.scan.append(spots);
   row.typed.replaceChildren(list);
+  const notes = [];
+  if (unplaced.length) notes.push(`${lineCount(unplaced.length, "saved")} to place`);
+  if (removed.length) notes.push(lineCount(removed.length, "removed"));
+  row.notes.textContent = notes.join(" · ");
+  row.notes.hidden = !notes.length || !reviewer;
   applyFilter(row);
   mark(row);
 }
 
 // Status filter
 
+const lineCount = (count, kind) => `${count} ${kind} line${count === 1 ? "" : "s"}`;
 const passes = (line) => !wanted || wanted.has(line.state);
 
 function applyFilter(row) {
@@ -200,12 +225,16 @@ function countLines() {
   if (!rows[0].entry.counts) return; // they come after the pages, see start
   let shown = 0;
   let all = 0;
-  for (const { entry } of rows) {
-    for (const [state, count] of Object.entries(entry.counts)) {
-      all += count;
-      if (!wanted || wanted.has(state)) shown += count;
+  let waiting = 0;
+  for (const { entry: { counts } } of rows) {
+    waiting += counts.unplaced;
+    for (const state of Object.keys(STATES)) {
+      all += counts[state];
+      if (!wanted || wanted.has(state)) shown += counts[state];
     }
   }
+  byId("to-place").textContent = `${lineCount(waiting, "saved")} to place`;
+  byId("to-place").hidden = !waiting || !reviewer;
   byId("count").textContent = shown === all ? `${all} lines` : `${shown} of ${all} lines`;
 }
 
@@ -222,30 +251,39 @@ function mark(row) {
   }
 }
 
+function about(line, page) {
+  if (line.state === "new") return `Page ${page} · New line`;
+  const signed = line.state === "reviewed"
+    ? ` by ${line.reviewer}, ${line.reviewed_at.slice(0, 10)}` : "";
+  return `Page ${page} · ${STATES[line.state]}${signed}${line.drawn ? " · added by hand" : ""}`;
+}
+
 function describe(line, page) {
   panel.replaceChildren();
   if (!line) {
     panel.append(make("p", "", "Point at a line, or select it, to see its full text and both "
-      + "readings here."));
+      + `readings here.${reviewer ? " Click it, or press Enter on it, to correct it." : ""}`));
     return;
   }
-  const signed = line.state === "reviewed"
-    ? ` by ${line.reviewer}, ${line.reviewed_at.slice(0, 10)}` : "";
-  panel.append(make("p", "", `Page ${page} · ${STATES[line.state]}${signed}`),
-    make("p", "full", line.text || "No text: nobody could read this ink."));
+  panel.append(make("p", "", about(line, page)),
+    make("p", "full", line.text || (line.state === "reviewed" ? "Nothing is written here."
+      : "No text: nobody could read this ink.")));
   const details = make("dl");
   const add = (name, value) => {
     if (value) details.append(make("dt", "", name), make("dd", "", value));
   };
-  add("Document Intelligence", line.di || "read nothing here");
-  add("Vision model", line.vision === null ? "gave no reading here"
-    : line.vision || "saw no handwriting here");
+  if (!line.drawn) {
+    add("Document Intelligence", line.di || "read nothing here");
+    add("Vision model", line.vision === null ? "gave no reading here"
+      : line.vision || "saw no handwriting here");
+  }
   add("Other spellings", line.spellings.join("  |  "));
   add("Why it was flagged", line.reasons.join("; "));
   panel.append(details);
 }
 
 function describeSelected() {
+  if (editor) return; // the panel holds it
   const item = selected?.row.lines.get(selected.id);
   describe(item?.line, selected?.row.entry.page);
 }
@@ -265,16 +303,19 @@ function address(page, ids) {
 }
 
 // A person's own choice: the address then names that line, ready to be copied.
-function choose(row, id) {
+async function choose(row, id, { edit = false } = {}) {
+  if (editor?.id === id) { editor.input.focus(); return; }
+  if (!await mayLeave()) return;
   const links = linked;
   linked = new Set();
   if (links.size) rows.filter((r) => r.lines.size).forEach(mark);
   select(row, id);
+  if (edit) openEditor(row, row.lines.get(id).line);
   reveal(row, id);
   address(row.entry.page, [id]);
 }
 
-// Position: what is in the middle of the view stays there when the size changes
+// Position: what is in the middle of the view stays there when the pages change size
 
 function rowAt(y) {
   let low = 0;
@@ -303,6 +344,7 @@ function resize(change = () => {}) {
   const kept = anchor;
   const span = sideways.scrollWidth - sideways.clientWidth;
   const across = span > 0 ? sideways.scrollLeft / span : 0.5;
+  const before = half * zoom;
   change();
   const side = scroller.querySelector(".half");
   half = side.clientWidth;
@@ -313,7 +355,9 @@ function resize(change = () => {}) {
   sideways.firstElementChild.style.width = `${sideways.clientWidth + extra}px`;
   sideways.scrollLeft = across * extra;
   pan();
-  if (kept) {
+  // More or less room below, as for the editor, moves nothing.
+  if (half * zoom === before) remember();
+  else if (kept) {
     scroller.scrollTop = topOf(kept.row) + kept.share * kept.row.section.offsetHeight
       - scroller.clientHeight / 2;
   }
@@ -356,6 +400,7 @@ function selectedInView() {
 let trip = 0; // a newer one cancels an older one still loading
 
 async function goTo(page, ids = []) {
+  if (ids.length && !await mayLeave()) return;
   const mine = trip += 1;
   const row = rows[page - 1];
   if (!row) { say(`This document has no page ${page}.`); return; }
@@ -390,7 +435,8 @@ function followAddress() {
   goTo(Number(spot.get("page")), ids);
 }
 
-async function nextNotReviewed(step) {
+async function nextNotReviewed(step, { edit = false } = {}) {
+  if (!await mayLeave()) return;
   const mine = trip += 1;
   // From the selected line while its page is in view, else from the page in the middle.
   const start = selectedInView() ? selected.row : middleRow();
@@ -413,10 +459,449 @@ async function nextNotReviewed(step) {
     if (!next) { if (!row.shown) row.data = null; continue; }
     await goTo(row.entry.page, [next.id]);
     address(row.entry.page, [next.id]);
+    if (edit && row.lines.has(next.id) && selected?.id === next.id) {
+      openEditor(row, row.lines.get(next.id).line);
+      reveal(row, next.id);
+    }
     return;
   }
   say(`No line left to review ${step > 0 ? "after" : "before"} this one.`);
 }
+
+// Editing: one line at a time, in the panel, so the scan stays in view
+
+// The line's part of the scan, enlarged.
+function cropOf(row, [x0, y0, x1, y1]) {
+  const room = 4; // points of the page shown around the line
+  const [left, top] = [Math.max(0, x0 - room), Math.max(0, y0 - room)];
+  const width = Math.min(row.entry.width, x1 + room) - left;
+  const height = Math.min(row.entry.height, y1 + room) - top;
+  const size = Math.min(display.crop_height_px / height, (panel.clientWidth - 40) / width,
+    display.zooms.at(-1));
+  const crop = make("div", "crop");
+  crop.style.width = `${width * size}px`;
+  crop.style.height = `${height * size}px`;
+  const image = make("img");
+  image.src = row.url;
+  image.alt = "This line on the scan";
+  image.style.width = `${row.entry.width * size}px`;
+  image.style.left = `${-left * size}px`;
+  image.style.top = `${-top * size}px`;
+  crop.append(image);
+  return crop;
+}
+
+// line: one of the page, or a new one: { state: "new", id, box, text }.
+function openEditor(row, line) {
+  if (!reviewer) return;
+  closeEditor();
+  const placing = held?.row === row ? held : null;
+  const isNew = line.state === "new";
+  const form = make("form", "editor");
+  const input = make("input", "full");
+  input.type = "text";
+  input.maxLength = 4000;
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.value = placing?.text ?? line.text;
+  input.setAttribute("aria-label", "Text of this line");
+  const problem = make("p", "problem");
+  problem.setAttribute("role", "alert");
+  editor = { row, id: line.id, line, input, form, problem, placing, isNew, saving: false };
+
+  const choices = make("div", "choices");
+  const offer = (name, text) => {
+    if (!text) return;
+    const use = button("", () => { input.value = text; input.focus(); });
+    use.append(make("small", "", `${name} `), text);
+    choices.append(use);
+  };
+  if (!isNew) {
+    if (placing) offer("On the page now", line.text);
+    offer("Document Intelligence", line.di);
+    offer("Vision model", line.vision);
+    line.spellings.filter((text) => text !== line.di && text !== line.vision)
+      .forEach((text) => offer("Other spelling", text));
+  }
+
+  const actions = make("div", "actions");
+  const save = make("button", "main", "Save");
+  save.type = "submit";
+  actions.append(save);
+  if (!placing) actions.append(button("Save and next", () => saveText({ next: true })));
+  if (!isNew && !line.drawn && !placing) {
+    actions.append(button("Nothing written here", () => send({ action: "nothing" })));
+  }
+  if (line.drawn) actions.append(button("Remove this line", () => send({ action: "remove" })));
+  if (!isNew && !placing) actions.append(button("Earlier versions", showHistory));
+  actions.append(button("Cancel", cancelEditor));
+
+  const flagged = line.reasons?.length ? `Flagged: ${line.reasons.join("; ")}. ` : "";
+  editor.status = make("p", "", about(line, row.entry.page));
+  form.append(editor.status, cropOf(row, line.box), input, choices,
+    actions, problem, make("p", "hint", `${flagged}Enter saves and marks it reviewed by `
+      + `${reviewer}. ${placing ? "" : "Ctrl+Enter also opens the next one. "}Escape cancels.`));
+  form.addEventListener("submit", (event) => { event.preventDefault(); saveText(); });
+  form.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") { event.preventDefault(); cancelEditor(); }
+    if (event.key !== "Enter") return;
+    // A key held down since the last line must not approve this one.
+    if (event.repeat) event.preventDefault();
+    else if (event.ctrlKey && event.target === input && !placing) {
+      event.preventDefault();
+      saveText({ next: true });
+    }
+  });
+  panel.classList.add("editing");
+  panel.replaceChildren(form);
+  resize(); // the panel took room from the pages
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+const unsaved = () => Boolean(editor)
+  && (editor.input.value.trim() !== editor.line.text || Boolean(editor.placing) || editor.isNew);
+
+function closeEditor() {
+  if (!editor) return;
+  editor = null;
+  stopDrawing();
+  panel.classList.remove("editing");
+  describeSelected();
+  resize();
+}
+
+// Escape or Cancel: the line is as it was, and the keyboard goes back to it.
+function cancelEditor() {
+  const { row, id } = editor;
+  held = null;
+  say("");
+  closeEditor();
+  (row.lines.get(id) ?? row.lines.get(selected?.id))?.typed.focus({ preventScroll: true });
+}
+
+// Before anything else takes the panel: true when nothing unsaved is left behind.
+async function mayLeave() {
+  if (!editor) return true;
+  if (editor.saving) return false;
+  if (!unsaved()) { closeEditor(); return true; }
+  const dialog = byId("unsaved");
+  if (dialog.open) return false;
+  dialog.returnValue = "";
+  dialog.showModal();
+  await new Promise((done) => { dialog.addEventListener("close", done, { once: true }); });
+  if (dialog.returnValue === "discard") { held = null; closeEditor(); return true; }
+  if (dialog.returnValue === "save") return saveText();
+  editor?.input.focus();
+  return false;
+}
+
+// The page after a save, from the server's answer.
+function refresh(row, data) {
+  row.data = Promise.resolve(data);
+  const counts = { reviewed: 0, unreviewed: 0, unread: 0, unplaced: data.unplaced.length };
+  for (const { state } of data.lines) counts[state] += 1;
+  if (row.entry.counts) { row.entry.counts = counts; countLines(); }
+  if (row.url) addLines(row, data);
+}
+
+async function post(row, change) {
+  const answer = await ask(`${api}/pages/${row.entry.page}/edits`, { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
+  return answer.json();
+}
+
+async function saveText({ next = false } = {}) {
+  const { input, isNew, line, placing, problem } = editor;
+  const text = input.value.trim();
+  if (!text) {
+    problem.textContent = isNew || line.drawn ? "Type the text of this line first."
+      : "There is no text to save. If nothing is written there, use the button that says so.";
+    input.focus();
+    return false;
+  }
+  const change = { action: isNew ? "add" : "save", text };
+  if (isNew) {
+    const [x0, y0, x1, y1] = line.box;
+    change.box = { x0, y0, x1, y1 };
+  }
+  if (placing) change.answers = placing.id;
+  const done = await send(change);
+  if (done && next) nextNotReviewed(1, { edit: true });
+  return done;
+}
+
+async function send(change) {
+  const mine = editor;
+  const { row, id, line, isNew, form, problem } = mine;
+  if (mine.saving) return false;
+  mine.saving = true;
+  problem.textContent = "";
+  form.inert = true;
+  try {
+    const data = await post(row, { line: id, ...(isNew ? {} : { version: line.version }),
+      ...change });
+    held = null;
+    closeEditor();
+    refresh(row, data);
+    say(change.action === "remove" ? `Removed from page ${row.entry.page}.`
+      : `Saved on page ${row.entry.page}.`);
+    if (row.lines.has(id)) {
+      select(row, id);
+      // The status filter may hide a line as soon as it is reviewed.
+      if (row.lines.get(id).typed.hidden) byId("next").focus();
+    } else {
+      selected = null;
+      describe(null);
+    }
+    return true;
+  } catch (error) {
+    problem.textContent = error instanceof TypeError
+      ? "Not saved: the reader is not answering. Is it still running? Your text is still here."
+      : `Not saved. ${error.message}`;
+    if (error.page) showNewer(mine, error.page);
+    return false;
+  } finally {
+    form.inert = false;
+    if (editor === mine) { mine.saving = false; mine.input.focus(); }
+  }
+}
+
+// Somebody else was faster: their text is shown, this person's stays in the field.
+function showNewer(mine, page) {
+  refresh(mine.row, page);
+  const newer = mine.row.lines.get(mine.id)?.line;
+  if (!newer) {
+    mine.problem.textContent += " Your text is still in the field, to copy.";
+    return;
+  }
+  const by = newer.reviewer ? `, saved by ${newer.reviewer}` : "";
+  mine.problem.textContent += ` It now reads “${newer.text}”${by}. Your text is still in the `
+    + "field: save again to replace theirs, or press Escape to keep it.";
+  mine.status.textContent = about(newer, mine.row.entry.page);
+  mine.line = newer;
+  mine.isNew = false; // a new line whose answer was lost is there already: correct it from now on
+}
+
+// Earlier versions of the line being edited
+
+async function showHistory() {
+  const mine = editor;
+  const { row, id, form, problem } = mine;
+  const open = form.querySelector(".versions");
+  if (open) { open.remove(); return; }
+  let versions;
+  try {
+    versions = await (await ask(`${api}/pages/${row.entry.page}/lines/${id}/history`)).json();
+  } catch {
+    problem.textContent = "The earlier versions could not be read.";
+    return;
+  }
+  if (editor !== mine || form.querySelector(".versions")) return;
+  const list = make("ul", "versions");
+  if (!versions.length) list.append(make("li", "", "This line was never changed."));
+  versions.forEach(({ entry, state, by, at, action }, index) => {
+    const when = entry ? `${at.slice(0, 16).replace("T", " ")} UTC, ${by}` : "At first";
+    const how = [action === "restore" ? "brought back" : "",
+      state?.status === "unreviewed" ? "AI reading" : ""].filter(Boolean).join(", ");
+    const item = make("li");
+    item.append(make("small", "", `${when}${how ? ` (${how})` : ""}: `), make("span", "",
+      !state ? "Removed" : state.text || (entry ? "Nothing written here" : "No text")), " ");
+    if (index === versions.length - 1) item.append(make("small", "", "· now"));
+    else if (state) {
+      item.append(button("Bring back", () => {
+        if (unsaved()) problem.textContent = "Save or cancel your text first.";
+        else send({ action: "restore", entry });
+      }));
+    }
+    list.prepend(item); // the newest first
+  });
+  form.querySelector(".actions").after(list);
+}
+
+// Saved lines without a place in this run, and removed ones
+
+async function showNotes(row) {
+  if (!await mayLeave()) return;
+  await show(row);
+  const { unplaced, removed } = await dataOf(row);
+  const list = make("ul", "versions");
+  const act = async (change) => {
+    try {
+      refresh(row, await post(row, change));
+      say(`Saved on page ${row.entry.page}.`);
+    } catch (error) {
+      if (error.page) refresh(row, error.page);
+      say(error instanceof TypeError ? "Not saved: the reader is not answering."
+        : `Not saved. ${error.message}`);
+    }
+    if (row.notes.hidden) describeSelected();
+    else showNotes(row);
+  };
+  for (const { id, version, text, reviewer: by, reviewed_at: at } of unplaced) {
+    const item = make("li");
+    item.append(make("small", "", `Saved by ${by}, ${at.slice(0, 10)}; its place changed: `),
+      make("span", "", text || "Nothing written here"), " ");
+    if (text) {
+      const hold = () => { held = { row, id, text }; };
+      item.append(button("Put it on a line", () => {
+        hold();
+        say(`Click the line of page ${row.entry.page} that reads “${text}”. Escape cancels.`);
+      }), button("Draw its box", (event) => { hold(); startDrawing(row, event.detail === 0); }));
+    }
+    item.append(button("Discard it", () => act({ action: "remove", line: id, version })));
+    list.append(item);
+  }
+  for (const { id, version, entry, text, by, at } of removed) {
+    const item = make("li");
+    item.append(make("small", "", `Removed by ${by}, ${at.slice(0, 10)}: `),
+      make("span", "", text || "Nothing written here"), " ",
+      button("Bring back", () => act({ action: "restore", line: id, version, entry })));
+    list.append(item);
+  }
+  panel.replaceChildren(make("p", "", `Page ${row.entry.page}`), list);
+  list.querySelector("button")?.focus();
+}
+
+async function nextToPlace() {
+  const from = rows.indexOf(middleRow());
+  const row = [...rows.slice(from), ...rows.slice(0, from)]
+    .find(({ entry }) => entry.counts?.unplaced);
+  if (!row) return;
+  await goTo(row.entry.page);
+  await showNotes(row);
+}
+
+// Drawing the box of a line nobody found: drag, or click two corners, or use the keyboard
+
+const isDrawing = () => scroller.classList.contains("drawing");
+const largeEnough = ([x0, y0, x1, y1]) =>
+  Math.min(x1 - x0, y1 - y0) >= display.smallest_box_points;
+
+function startDrawing(row, keyboard) {
+  stopDrawing();
+  const { width, height, page, read } = row.entry;
+  if (keyboard && (!read || !row.url)) {
+    say(`Page ${page} is not read yet, so no line can be added to it.`);
+    return;
+  }
+  drawing = { row: null, corner: null, box: null, element: null };
+  scroller.classList.add("drawing");
+  byId("add").setAttribute("aria-pressed", "true");
+  if (!keyboard) {
+    say("Draw a box around the line on the scan: drag, or click two corners. Escape cancels.");
+    return;
+  }
+  const middle = (scroller.scrollTop + scroller.clientHeight / 2 - topOf(row)) / pointSize(row);
+  const y = Math.min(Math.max(middle, 20), height - 20);
+  outline(row, [width * 0.35, y - 8, width * 0.65, y + 8]);
+  drawing.element.focus({ preventScroll: true });
+  say("Arrow keys move the box, with Shift they change its size. Enter accepts it.");
+}
+
+function stopDrawing() {
+  drawing?.element?.remove();
+  drawing = null;
+  scroller.classList.remove("drawing");
+  byId("add").setAttribute("aria-pressed", "false");
+}
+
+function outline(row, box) {
+  if (!drawing.element) {
+    drawing.element = make("div", "draft");
+    drawing.element.tabIndex = 0;
+    drawing.element.setAttribute("role", "group");
+    drawing.element.setAttribute("aria-label", "Box of the new line");
+    row.scan.append(drawing.element);
+  }
+  Object.assign(drawing, { row, box });
+  put(drawing.element, box);
+}
+
+// The outline stays until the new line is saved or given up: see closeEditor.
+function acceptBox() {
+  const { row, box } = drawing;
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const id = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  scroller.classList.remove("drawing");
+  byId("add").setAttribute("aria-pressed", "false");
+  say("");
+  // To a tenth of a point, and still on the page, whose size has more decimals.
+  const tenths = box.map((edge, at) => Math.min(Math.round(edge * 10) / 10,
+    at % 2 ? row.entry.height : row.entry.width));
+  openEditor(row, { state: "new", id, box: tenths, text: "" });
+}
+
+function pointOn(row, event) {
+  const edges = row.scan.getBoundingClientRect();
+  const pt = pointSize(row);
+  return [Math.min(Math.max((event.clientX - edges.left) / pt, 0), row.entry.width),
+    Math.min(Math.max((event.clientY - edges.top) / pt, 0), row.entry.height)];
+}
+
+function stretch(event) {
+  const [x, y] = pointOn(drawing.row, event);
+  const [a, b] = drawing.corner;
+  outline(drawing.row, [Math.min(a, x), Math.min(b, y), Math.max(a, x), Math.max(b, y)]);
+}
+
+scroller.addEventListener("pointerdown", (event) => {
+  if (!isDrawing() || event.button) return;
+  if (drawing.corner) return; // the second corner of a box drawn with two clicks
+  const row = event.target.closest(".page")?.row;
+  if (!row) return; // the scroll bar, or between two pages
+  event.preventDefault();
+  if (!row.scan.contains(event.target)) {
+    say("Draw the box on the scan, on the left.");
+    return;
+  }
+  if (!row.entry.read) { say(`Page ${row.entry.page} is not read yet.`); return; }
+  if (held && held.row !== row) { say(`Draw it on page ${held.row.entry.page}.`); return; }
+  Object.assign(drawing, { row, corner: pointOn(row, event) });
+  scroller.setPointerCapture(event.pointerId);
+});
+scroller.addEventListener("pointermove", (event) => {
+  if (isDrawing() && drawing.corner) stretch(event);
+});
+// The click that ends a drag is this box's, never a line's.
+scroller.addEventListener("click", (event) => {
+  if (!isDrawing()) return;
+  event.stopImmediatePropagation();
+  if (!drawing.corner) return;
+  stretch(event);
+  if (largeEnough(drawing.box)) acceptBox();
+  else say("Now click the opposite corner.");
+});
+scroller.addEventListener("keydown", (event) => {
+  if (!isDrawing() || event.target !== drawing.element) return;
+  if (event.key === "Enter" && !event.repeat) { event.preventDefault(); acceptBox(); return; }
+  const step = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, -2],
+    ArrowDown: [0, 2] }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const { width, height } = drawing.row.entry;
+  const least = display.smallest_box_points;
+  const [dx, dy] = step;
+  let [x0, y0, x1, y1] = drawing.box;
+  if (event.shiftKey) {
+    x1 = Math.min(Math.max(x1 + dx, x0 + least), width);
+    y1 = Math.min(Math.max(y1 + dy, y0 + least), height);
+  } else if (x0 + dx >= 0 && x1 + dx <= width && y0 + dy >= 0 && y1 + dy <= height) {
+    [x0, y0, x1, y1] = [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+  }
+  outline(drawing.row, [x0, y0, x1, y1]);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  // After a click on an empty place, nothing has the focus: the open line is still meant.
+  if (editor) { if (event.target === document.body && !editor.saving) cancelEditor(); return; }
+  if (!isDrawing() && !held) return;
+  stopDrawing();
+  held = null;
+  say("");
+});
+window.addEventListener("beforeunload", (event) => { if (unsaved()) event.preventDefault(); });
 
 // Pointer and keyboard
 
@@ -432,6 +917,7 @@ function pointAt(item) {
   for (const element of [pointed?.spot, pointed?.typed]) element?.classList.remove("hover");
   pointed = item;
   for (const element of [item?.spot, item?.typed]) element?.classList.add("hover");
+  if (editor) return; // the panel holds it
   if (item) describe(item.line, item.row.entry.page);
   else describeSelected();
 }
@@ -439,11 +925,11 @@ scroller.addEventListener("pointerover", (event) => pointAt(itemOf(event.target)
 scroller.addEventListener("pointerleave", () => pointAt(null));
 scroller.addEventListener("click", (event) => {
   const item = itemOf(event.target);
-  if (item) choose(item.row, item.id);
+  if (item) choose(item.row, item.id, { edit: true });
 });
 scroller.addEventListener("focusin", (event) => {
   const item = itemOf(event.target);
-  if (item && item.id !== selected?.id) {
+  if (item && !editor && item.id !== selected?.id) {
     select(item.row, item.id, { focus: false });
     reveal(item.row, item.id);
   }
@@ -451,6 +937,11 @@ scroller.addEventListener("focusin", (event) => {
 scroller.addEventListener("keydown", (event) => {
   const item = itemOf(event.target);
   if (!item || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+  if (event.key === "Enter") {
+    event.preventDefault();
+    if (!event.repeat) choose(item.row, item.id, { edit: true });
+    return;
+  }
   const open = [...item.row.lines.values()].filter(({ line }) => passes(line));
   const at = open.findIndex(({ line }) => line.id === item.id);
   const next = { ArrowDown: open[at + 1], ArrowUp: open[at - 1], Home: open[0],
@@ -496,11 +987,20 @@ byId("zoom-out").addEventListener("click", () => zoomBy(-1));
 byId("fit").addEventListener("click", () => zoomTo(1));
 byId("next").addEventListener("click", () => nextNotReviewed(1));
 byId("previous").addEventListener("click", () => nextNotReviewed(-1));
+byId("to-place").addEventListener("click", nextToPlace);
+byId("add").addEventListener("click", async (event) => {
+  const keyboard = event.detail === 0;
+  if (isDrawing()) { stopDrawing(); held = null; say(""); return; }
+  if (await mayLeave()) startDrawing(middleRow(), keyboard);
+});
 window.addEventListener("hashchange", followAddress);
 
 async function start() {
   const listing = await (await ask(api)).json();
-  display = listing.display;
+  ({ display, reviewer } = listing);
+  byId("who").textContent = reviewer ? `Saving as ${reviewer}`
+    : "Read only: start the reader with your name to correct lines";
+  byId("add").hidden = !reviewer;
   scroller.style.setProperty("--smallest", `${display.smallest_text_px}px`);
   rows = listing.pages.map(addRow);
   scroller.replaceChildren(...rows.map((row) => row.section));

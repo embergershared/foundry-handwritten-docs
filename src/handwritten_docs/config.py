@@ -189,6 +189,29 @@ class ServiceSettings(BaseModel):
         return data
 
 
+class SaveSettings(BaseModel):
+    """What people save in the reader (saves.py). Kept out of Settings: it changes no analysis."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    # A saved line is found again in another run when one line overlaps its box at least this much
+    # (intersection over union). Measured on 2026-12-17 on the seven pages with several runs: with
+    # the same recognition profile 0 to 2.4% of a page's lines are then left for a person, with the
+    # other profile 0 to 24%. A higher value leaves more of them and makes no match safer.
+    same_place: float = Field(default=0.7, gt=0.5, le=1)
+    # A box drawn by a person, in points: a smaller one is a slip of the pointer.
+    smallest_box_points: float = Field(default=3, gt=0, le=72)
+    lock_wait_seconds: float = Field(default=5, ge=0, le=60)
+
+
+# The name saves are signed with. Unset: the account the Azure CLI is signed in with.
+REVIEWER_ENVIRONMENT = "HANDWRITTEN_DOCS_REVIEWER"
+
+
+def load_reviewer() -> str:
+    """The reviewer's name from the environment, or nothing."""
+    return os.environ.get(REVIEWER_ENVIRONMENT, "").strip()
+
+
 class ReaderSettings(BaseModel):
     """The side-by-side reader's page (reader.py). Kept out of Settings: it changes no analysis."""
 
@@ -208,6 +231,12 @@ class ReaderSettings(BaseModel):
     # Pages this many screens above and below the view are filled; the others are emptied.
     near_screens: float = Field(default=1.5, ge=0, le=5)
     load_delay_ms: int = Field(default=80, ge=0, le=1000)
+    # The line's part of the scan above its editor, at most this high.
+    crop_height_px: int = Field(default=110, ge=20, le=400)
+    # One line of text, its box and its IDs; a text holds at most 4,000 characters.
+    max_save_bytes: int = Field(default=32_000, ge=1_000, le=1_000_000)
+    # How long to wait for the Azure CLI's answer about who is signed in.
+    sign_in_wait_seconds: float = Field(default=20, gt=0, le=120)
 
 
 class BatchSettings(BaseModel):
@@ -293,6 +322,7 @@ class DocumentSettings(BaseModel):
     # Ink DI did not read: the model's answer belongs to a spot of the analysis when the two boxes
     # share at least this much (intersection over union).
     spot_overlap: float = Field(default=0.5, gt=0, le=1)
+    saves: SaveSettings = SaveSettings()
 
 
 class CorpusSettings(BaseModel):

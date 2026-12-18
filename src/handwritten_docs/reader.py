@@ -1,18 +1,26 @@
 """The side-by-side reader: a local page with the scan and its typed copy, scrolling together.
 
-Serves the document folders `document.py` builds, to this computer only. Read only, and offline:
-no service is called. A link opens an exact spot without reloading the page:
+Serves the document folders `document.py` builds, to this computer only, and saves what a person
+corrects (saves.py) under the name the reader was started with. Offline: no service is called. A
+link opens an exact spot without reloading the page:
 `/documents/<id>#page=57&lines=<line id>,<line id>`. The spot is in the fragment, which a browser
 never sends to the server.
 
 Document text is data: it leaves as JSON, the script only ever puts it in as text, and the content
-security policy allows no inline or outside script. Logs hold no text, title or folder name.
+security policy allows no inline or outside script. Logs hold no text, title,
+folder or person's name.
+
+A save is accepted from the reader's own page only, as JSON of a limited size. Another program on
+this computer can still send one: nothing here signs anyone in (#74).
 """
 
 import argparse
 import hashlib
 import logging
+import shutil
 import socket
+import subprocess
+import threading
 from collections.abc import Callable
 from contextlib import suppress
 from functools import wraps
@@ -24,17 +32,26 @@ from typing import Any
 import uvicorn
 from pydantic import ValidationError
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .config import ReaderSettings, Settings, load_settings
+from .config import (
+    REVIEWER_ENVIRONMENT,
+    ReaderSettings,
+    SaveSettings,
+    Settings,
+    load_reviewer,
+    load_settings,
+)
 from .controls import CONTROLS_CSS, CONTROLS_SCRIPT, multi_select
-from .document import (
+from .models import Box
+from .pages import (
     REVIEWED,
     SHORT_ID,
     UNREVIEWED,
@@ -44,12 +61,22 @@ from .document import (
     PageText,
     image_file,
     load_document,
-    load_page,
     load_repeats,
     page_file,
 )
-from .models import Box
 from .report import CSS, THEME_SCRIPT
+from .saves import (
+    Change,
+    ChangeRefusedError,
+    ConflictError,
+    Edit,
+    edits_file,
+    line_history,
+    load_page,
+    read_edits,
+    removed_lines,
+    save_change,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -143,11 +170,24 @@ def places(boxes: list[Box]) -> list[Rectangle]:
 # The documents
 
 
+def _entry_before(edits: list[Edit], removal: Edit) -> int:
+    earlier = [e.version for e in edits if e.line == removal.line and e.version < removal.version]
+    return earlier[-1] if earlier else 0
+
+
 def line_state(line: Line) -> str:
     """Reviewed, not reviewed, or ink nobody could read and nobody has reviewed."""
     if line.status == REVIEWED:
         return REVIEWED
     return UNREVIEWED if line.text.strip() else UNREAD
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
 
 
 class Library:
@@ -156,8 +196,10 @@ class Library:
     def __init__(self, folders: list[Path], limit: int) -> None:
         self.limit = limit
         self.folders: dict[str, Path] = {}
-        # Page file to its time, size and content, so the page list of a long document stays quick.
-        self._pages: dict[Path, tuple[tuple[int, int], PageText]] = {}
+        # Page file to its stamp and content, so the page list of a long document stays quick.
+        self._pages: dict[Path, tuple[tuple, PageText]] = {}
+        # Windows refuses to replace a file while another thread reads it.
+        self._files = threading.RLock()
         for folder in folders:
             key = load_document(folder, limit).source_sha256[:DOCUMENT_ID]
             if key in self.folders:
@@ -175,15 +217,30 @@ class Library:
         if not document.pages[number - 1].read:
             return None
         path = page_file(folder, number)
-        stat = path.stat()
-        stamp = (stat.st_mtime_ns, stat.st_size)
-        known = self._pages.get(path)
-        if known and known[0] == stamp:
-            return known[1]
-        text = load_page(folder, document, number, self.limit)
-        assert text is not None
-        self._pages[path] = (stamp, text)
-        return text
+        with self._files:
+            stamp = (_stamp(path), _stamp(edits_file(folder, number)))
+            known = self._pages.get(path)
+            if known and known[0] == stamp:
+                return known[1]
+            text = load_page(folder, document, number, self.limit)
+            assert text is not None
+            self._pages[path] = (stamp, text)
+            return text
+
+    def edits(self, folder: Path, document: Document, number: int) -> list[Edit]:
+        with self._files:
+            return read_edits(folder, document.source_sha256, number, self.limit)
+
+    def save(
+        self, key: str, number: int, change: Change, reviewer: str, options: SaveSettings
+    ) -> None:
+        folder, _ = self.document(key)
+        with self._files:
+            save_change(folder, number, change, reviewer, self.limit, options)
+
+    def history(self, key: str, number: int, line: str) -> list[dict[str, object]]:
+        folder, document = self.document(key)
+        return line_history(self.edits(folder, document, number), line)
 
     def listing(self, key: str, options: ReaderSettings) -> dict[str, Any]:
         """Every page with its size. No page file is opened, so a long document opens at once."""
@@ -200,8 +257,8 @@ class Library:
         return {"title": document.title, "pages": pages, "display": options.model_dump()}
 
     def counts(self, key: str) -> list[dict[str, int]]:
-        """How many lines each page has in each state, page 1 first. Opens every page file: some
-        seconds for hundreds of pages, the first time."""
+        """How many lines each page has in each state, and how many saved ones wait for a place,
+        page 1 first. Opens every page file: some seconds for hundreds of pages, the first time."""
         folder, document = self.document(key)
         result = []
         for entry in document.pages:
@@ -209,7 +266,7 @@ class Library:
             states = dict.fromkeys(STATES, 0)
             for line in text.lines if text else []:
                 states[line_state(line)] += 1
-            result.append(states)
+            result.append(states | {"unplaced": len(text.unplaced) if text else 0})
         return result
 
     def lines(self, key: str, number: int) -> dict[str, Any]:
@@ -217,7 +274,8 @@ class Library:
         folder, document = self.document(key)
         text = self.page(folder, document, number)
         if text is None:
-            return {"page": number, "version": 0, "lines": []}
+            return {"page": number, "version": 0, "lines": [], "unplaced": [], "removed": []}
+        edits = self.edits(folder, document, number)
         repeats = load_repeats(folder, document, self.limit)
         spots = places([line.box for line in text.lines])
         return {
@@ -225,13 +283,39 @@ class Library:
             "version": text.version,
             "run": text.run.run_id[:SHORT_ID],
             "model": text.run.vision_model,
+            "unplaced": [
+                {
+                    "id": line.id,
+                    "version": line.version,
+                    "text": line.text,
+                    "reviewer": line.reviewer,
+                    "reviewed_at": line.reviewed_at,
+                }
+                for line in text.unplaced
+            ],
+            "removed": [
+                {
+                    "id": edit.line,
+                    "version": edit.version,
+                    # The entry that holds the text it had: the last one before it was removed.
+                    "entry": _entry_before(edits, edit),
+                    "text": edit.before.text if edit.before else "",
+                    "by": edit.by,
+                    "at": edit.at,
+                }
+                for edit in removed_lines(text, edits)
+            ],
             "lines": [
                 {
                     "id": line.id,
+                    "version": line.version,
+                    "drawn": line.drawn,
                     "box": [line.box.x0, line.box.y0, line.box.x1, line.box.y1],
                     "place": place,
                     "kind": line.kind,
-                    "picture": line.kind in PICTURE_KINDS or not line.text.strip(),
+                    # Ink nobody read is shown as it is; a person's "nothing written here" is not.
+                    "picture": line.kind in PICTURE_KINDS
+                    or (not line.text.strip() and line.status != REVIEWED),
                     "state": line_state(line),
                     "text": line.text,
                     "di": line.di_text,
@@ -291,7 +375,7 @@ def reader_page(key: str, document: Document) -> str:
     )
     body = (
         f'<header><div class="top"><h1>{escape(document.title)}</h1>'
-        '<p id="message" role="status"></p></div><div class="tools">'
+        '<p id="message" role="status"></p><p id="who"></p></div><div class="tools">'
         '<form id="goto"><label>Page <input id="page" type="number" inputmode="numeric" min="1" '
         f'max="{len(document.pages)}" value="1" required></label> of {len(document.pages)} '
         '<button type="submit">Go</button></form>'
@@ -303,6 +387,8 @@ def reader_page(key: str, document: Document) -> str:
         '<div class="group" role="group" aria-label="Lines not reviewed">'
         '<button id="previous" type="button">↑ Previous</button>'
         '<button id="next" type="button">↓ Next not reviewed</button></div>'
+        + '<button id="add" type="button" aria-pressed="false" hidden>Add a line</button>'
+        + '<button id="to-place" type="button" hidden></button>'
         + multi_select("state", "Status", STATES)
         + f'<span id="count"></span><span class="legend">{legend}</span></div></header>'
         '<div class="heads" aria-hidden="true"><span>Original scan</span>'
@@ -312,6 +398,12 @@ def reader_page(key: str, document: Document) -> str:
         '<div id="sideways" tabindex="0" role="region" aria-label="Move both sides sideways" '
         "hidden><div></div></div>"
         '<section id="panel" aria-label="Line details"></section>'
+        '<dialog id="unsaved" aria-labelledby="unsaved-title"><form method="dialog">'
+        '<h1 id="unsaved-title">This line has unsaved text</h1>'
+        '<p>It is not in the document yet.</p><div class="actions">'
+        '<button value="stay" autofocus>Keep editing</button>'
+        '<button value="discard">Discard it</button>'
+        '<button value="save">Save it</button></div></form></dialog>'
     )
     return _html(
         document.title,
@@ -360,7 +452,32 @@ def guarded(endpoint: Endpoint) -> Endpoint:
     return call
 
 
-def create_app(folders: list[Path], settings: Settings, options: ReaderSettings) -> Starlette:
+def same_origin(request: Request) -> bool:
+    """Sent by a page of this very server. A browser always names the origin of a POST, and no
+    page can change it; the host name was checked before (ALLOWED_HOSTS)."""
+    own = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    return request.headers.get("origin") == own
+
+
+async def limited_body(request: Request, limit: int) -> bytes | None:
+    """The body, or None as soon as it is over the limit, whatever length it announced."""
+    body = b""
+    async for part in request.stream():
+        body += part
+        if len(body) > limit:
+            return None
+    return body
+
+
+def create_app(
+    folders: list[Path],
+    settings: Settings,
+    options: ReaderSettings,
+    reviewer: str = "",
+    saving: SaveSettings | None = None,
+) -> Starlette:
+    """Without a reviewer's name the pages are read only."""
+    saving = saving or SaveSettings()
     library = Library(folders, settings.max_json_bytes)
     static = static_files()
 
@@ -390,13 +507,51 @@ def create_app(folders: list[Path], settings: Settings, options: ReaderSettings)
         return HTMLResponse(reader_page(key, library.document(key)[1]))
 
     def listing(request: Request) -> Response:
-        return JSONResponse(library.listing(request.path_params["key"], options))
+        pages = library.listing(request.path_params["key"], options)
+        pages["display"]["smallest_box_points"] = saving.smallest_box_points
+        return JSONResponse(pages | {"reviewer": reviewer})
 
     def counts(request: Request) -> Response:
         return JSONResponse(library.counts(request.path_params["key"]))
 
     def lines(request: Request) -> Response:
         return JSONResponse(library.lines(request.path_params["key"], request.path_params["page"]))
+
+    def history(request: Request) -> Response:
+        place = request.path_params
+        return JSONResponse(library.history(place["key"], place["page"], place["line"]))
+
+    def save(request: Request) -> Response:
+        key, number = request.path_params["key"], request.path_params["page"]
+        try:
+            change = Change.model_validate_json(request.state.body)
+        except ValidationError:  # never its message: it quotes the text
+            return problem(400, "The reader did not understand this change.")
+        try:
+            library.save(key, number, change, reviewer, saving)
+        except ChangeRefusedError as error:
+            return problem(400, str(error))
+        except ConflictError as error:  # with the page as it is now, to show the newer text
+            return JSONResponse(
+                {"message": str(error), "page": library.lines(key, number)}, status_code=409
+            )
+        return JSONResponse(library.lines(key, number))
+
+    async def edits(request: Request) -> Response:
+        if not same_origin(request):
+            return problem(403, "Only the reader's own page can save.")
+        if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+            return problem(415, "A change is sent as JSON.")
+        if not reviewer:
+            return problem(403, "Saving is off: the reader was started without a name.")
+        try:
+            body = await limited_body(request, options.max_save_bytes)
+        except ClientDisconnect:
+            return problem(400, "The change did not arrive whole.")
+        if body is None:
+            return problem(413, "This change is too large.")
+        request.state.body = body
+        return await run_in_threadpool(known(save), request)
 
     def image(request: Request) -> Response:
         content = library.image(request.path_params["key"], request.path_params["page"])
@@ -414,6 +569,8 @@ def create_app(folders: list[Path], settings: Settings, options: ReaderSettings)
             Route("/api/documents/{key}/counts", known(counts)),
             Route("/api/documents/{key}/pages/{page:int}", known(lines)),
             Route("/api/documents/{key}/pages/{page:int}/image", known(image)),
+            Route("/api/documents/{key}/pages/{page:int}/lines/{line}/history", known(history)),
+            Route("/api/documents/{key}/pages/{page:int}/edits", edits, methods=["POST"]),
             Route("/static/{name}", asset),
         ],
         middleware=[
@@ -421,6 +578,38 @@ def create_app(folders: list[Path], settings: Settings, options: ReaderSettings)
             Middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS, www_redirect=False),
         ],
     )
+
+
+def signed_in_name(wait: float) -> str:
+    """The account the Azure CLI is signed in with, from its own local file; "" without one."""
+    command = shutil.which("az")
+    if not command:
+        return ""
+    try:
+        answer = subprocess.run(
+            [command, "account", "show", "--query", "user.name", "--output", "tsv"],
+            capture_output=True,
+            text=True,
+            timeout=wait,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return answer.stdout.strip() if answer.returncode == 0 else ""
+
+
+def reviewer_name(wait: float) -> str:
+    """Who saves are signed with. The log says where it comes from, never the name."""
+    name, origin = load_reviewer(), f"the name in {REVIEWER_ENVIRONMENT}"
+    if not name:
+        name, origin = signed_in_name(wait), "the Azure CLI's signed-in account"
+    if len(name) > 100 or not name.isprintable():
+        raise DocumentError("the reviewer's name must be one line of at most 100 characters")
+    if name:
+        LOGGER.info("Saves are signed with %s", origin)
+        return name
+    LOGGER.warning("Saving is off: set %s to your name to correct lines", REVIEWER_ENVIRONMENT)
+    return ""
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -432,7 +621,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
-        app = create_app(args.folders, load_settings(args.config), options)
+        reviewer = reviewer_name(options.sign_in_wait_seconds)
+        app = create_app(args.folders, load_settings(args.config), options, reviewer)
     except DocumentError as error:
         LOGGER.error("%s", error)
         return 1
